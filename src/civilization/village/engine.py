@@ -2,55 +2,80 @@
 
 Each tick, in this order (spec §13):
   1. advance ongoing activities: walking one tile, work, rest, waiting
-  2. at a day boundary: the daily meal for everyone, forest regrowth
-  3. every idle citizen decides; actions are validated and scheduled one citizen at a time,
+  2. deliver messages sent last tick; expire old trade offers
+  3. at a day boundary: the daily meal for everyone, forest regrowth
+  4. every idle citizen decides; actions are validated and applied one citizen at a time,
      each against the state left by the previous one (the order rotates daily for fairness)
 
 The policy is consulted only when a citizen is idle. Walking and multi-tick work run
-without it, so a future LLM policy is asked for meaningful decisions, not every step.
+without it. With an executor, decisions run in background threads: the citizen shows as
+"thinking", ticks keep running, and the answer is revalidated against the state at the
+moment it arrives (or discarded if it took too long).
 """
 
 import math
+from concurrent.futures import Executor, Future
 
-from civilization.village.actions import Consume, Decision, MoveTo, Rest, Wait, Work
+from civilization.village.actions import (
+    AcceptTrade,
+    AnyAction,
+    CancelTrade,
+    Consume,
+    CounterTrade,
+    Decision,
+    GiveGift,
+    MoveTo,
+    ProposeTrade,
+    RejectTrade,
+    Rest,
+    SendMessage,
+    Wait,
+    Work,
+)
 from civilization.village.events import Event
-from civilization.village.model import WORKPLACE, Citizen, Village
-from civilization.village.observation import Observation, PlaceInfo
+from civilization.village.model import WORKPLACE, Citizen, Items, Message, TradeOffer, Village
+from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
 from civilization.village.policy import Policy
 
 NEARBY_TILES = 3
 FEED_MEMORY = 5000  # events kept in memory (persistence arrives in Milestone 3)
+CONVERSATION_LENGTH = 10
 
 
 class VillageEngine:
-    def __init__(self, village: Village, policies: dict[str, Policy]) -> None:
+    def __init__(
+        self, village: Village, policies: dict[str, Policy], executor: Executor | None = None
+    ) -> None:
         if set(policies) != set(village.citizens):
             raise ValueError("need exactly one policy per citizen")
         self.village = village
         self.policies = policies
+        self.executor = executor
         self.events: list[Event] = []
         self._next_id = 1
         self._walls = village.walls()
+        self._pending: dict[str, tuple[Future[Decision], int]] = {}
 
     # --- public ---------------------------------------------------------------
 
     def step(self) -> list[Event]:
         v = self.village
         v.tick += 1
-        start = len(self.events)
+        first_new = self._next_id
         order = self.turn_order()
         for cid in order:
             self._advance(v.citizens[cid])
+        self._deliver_messages()
+        self._expire_offers()
         if v.tick % v.rules.ticks_per_day == 0:
             self._day_boundary(order)
         for cid in order:
-            if v.citizens[cid].activity.type == "idle":
+            if v.citizens[cid].activity.type in ("idle", "thinking"):
                 self._decide(v.citizens[cid])
         if len(self.events) > FEED_MEMORY:
             del self.events[: len(self.events) - FEED_MEMORY]
-            start = max(0, start - (len(self.events) - FEED_MEMORY))
-        return self.events[start:] if start < len(self.events) else []
+        return [e for e in self.events if e.id >= first_new]
 
     def run(self, ticks: int) -> list[Event]:
         new: list[Event] = []
@@ -68,12 +93,30 @@ class VillageEngine:
         me = v.citizens[cid]
         here = v.building_at(me.tile)
         stock = {"wood": v.woodlot_stock} if here is not None and here.kind == "forest" else {}
-        nearby = [
-            o.id
-            for o in v.citizens.values()
-            if o.id != cid and abs(o.x - me.x) + abs(o.y - me.y) <= NEARBY_TILES
+        others = []
+        for o in sorted(v.citizens.values(), key=lambda c: c.id):
+            if o.id == cid:
+                continue
+            spot = v.building_at(o.tile)
+            others.append(
+                PublicCitizen(
+                    id=o.id,
+                    name=o.name,
+                    occupation=o.occupation,
+                    location=spot.id if spot else None,
+                    tile=o.tile,
+                    activity=o.activity.type,
+                    distance=v.distance(cid, o.id),
+                )
+            )
+        received = [m for m in v.messages if m.recipient == cid and m.deliver_tick <= v.tick]
+        talk = [
+            m
+            for m in v.messages
+            if (m.sender == cid or m.recipient == cid) and m.deliver_tick <= v.tick
         ]
-        mine = [e for e in self.events if e.actor == cid][-5:]
+        offers = v.offers.values()
+        mine = [e for e in self.events if e.actor == cid or e.target == cid][-8:]
         return Observation(
             tick=v.tick,
             day=v.day,
@@ -84,16 +127,38 @@ class VillageEngine:
                 b.id: PlaceInfo(id=b.id, name=b.name, kind=b.kind, door=b.door)
                 for b in v.buildings.values()
             },
-            nearby=sorted(nearby),
+            nearby=[o.id for o in others if o.distance <= NEARBY_TILES],
             visible_stock=stock,
             rules=v.rules.model_copy(),
             recent_results=[e.model_copy() for e in mine],
+            citizens=others,
+            new_messages=[m.model_copy() for m in received if m.id > me.seen_message_id],
+            conversation=[m.model_copy() for m in talk[-CONVERSATION_LENGTH:]],
+            offers_for_me=[
+                o.model_copy(deep=True)
+                for o in offers
+                if o.recipient == cid and o.status == "pending" and o.visible_from <= v.tick
+            ],
+            my_offers=[
+                o.model_copy(deep=True)
+                for o in offers
+                if o.proposer == cid and o.status == "pending"
+            ],
         )
+
+    def model_calls(self) -> int:
+        """Decisions sent to a real policy (e.g. the LLM) rather than routine continuations."""
+        return sum(getattr(p, "calls", 0) for p in self.policies.values())
+
+    def close(self) -> None:
+        if self.executor is not None:
+            self.executor.shutdown(wait=False, cancel_futures=True)
 
     def snapshot(self) -> dict:
         """Public view for the map: positions and visible activity, no private state."""
         v = self.village
         return {
+            "model_calls": self.model_calls(),
             "tick": v.tick,
             "day": v.day,
             "ticks_per_day": v.rules.ticks_per_day,
@@ -103,6 +168,7 @@ class VillageEngine:
             "population": len(v.citizens),
             "active_event": None,
             "woodlot_stock": v.woodlot_stock,
+            "open_offers": sum(o.status == "pending" for o in v.offers.values()),
             "buildings": [b.model_dump() for b in v.buildings.values()],
             "obstacles": [o.model_dump() for o in v.obstacles],
             "citizens": [
@@ -122,12 +188,18 @@ class VillageEngine:
 
     def citizen_details(self, cid: str, recent: int = 20) -> dict:
         """Everything about one citizen, for the inspector (an observer tool)."""
-        c = self.village.citizens[cid]
-        here = self.village.building_at(c.tile)
+        v = self.village
+        c = v.citizens[cid]
+        here = v.building_at(c.tile)
+        involved = [e for e in self.events if e.actor == cid or e.target == cid]
+        talk = [m for m in v.messages if m.sender == cid or m.recipient == cid]
+        trades = [o for o in v.offers.values() if cid in (o.proposer, o.recipient)]
         return {
             **c.model_dump(),
             "location": here.id if here else None,
-            "recent_events": [e.model_dump() for e in self.events if e.actor == cid][-recent:],
+            "recent_events": [e.model_dump() for e in involved][-recent:],
+            "messages": [m.model_dump() for m in talk][-15:],
+            "offers": [o.model_dump() for o in trades][-10:],
         }
 
     # --- tick phases ------------------------------------------------------------
@@ -156,10 +228,38 @@ class VillageEngine:
             if act.remaining_ticks <= 0:
                 self._become_idle(c)
 
+    def _deliver_messages(self) -> None:
+        v = self.village
+        for m in v.messages:
+            if m.deliver_tick == v.tick:
+                self._log(
+                    "message_delivered",
+                    m.recipient,
+                    f"{self._name(m.recipient)} received a message from {self._name(m.sender)}.",
+                    target=m.sender,
+                    message_id=m.id,
+                )
+
+    def _expire_offers(self) -> None:
+        v = self.village
+        for o in v.offers.values():
+            if o.status == "pending" and v.tick >= o.expires_at:
+                o.status, o.resolved_tick = "expired", v.tick
+                self._log(
+                    "trade_expired",
+                    o.proposer,
+                    f"Offer {o.id} from {self._name(o.proposer)} to {self._name(o.recipient)} "
+                    "expired unanswered.",
+                    success=False,
+                    target=o.recipient,
+                    offer_id=o.id,
+                )
+
     def _day_boundary(self, order: list[str]) -> None:
         v, r = self.village, self.village.rules
         for cid in order:
             c = v.citizens[cid]
+            c.messages_sent_today = 0
             if c.count("food") >= r.daily_food:
                 c.inventory["food"] -= r.daily_food
                 c.needs.hunger = max(0, c.needs.hunger - r.hunger_step)
@@ -183,10 +283,56 @@ class VillageEngine:
             )
         self._log("new_day", None, f"Day {v.day} begins.")
 
+    # --- decisions --------------------------------------------------------------
+
     def _decide(self, c: Citizen) -> None:
-        decision = self.policies[c.id].decide(self.observe(c.id))
+        if self.executor is None:
+            decision = self.policies[c.id].decide(self._observe_for_decision(c))
+            if not isinstance(decision, Decision):
+                raise TypeError(
+                    f"policy for {c.id} returned {type(decision).__name__}, not Decision"
+                )
+            self._apply_decision(c, decision)
+            return
+        pending = self._pending.get(c.id)
+        if pending is None:
+            obs = self._observe_for_decision(c)
+            future = self.executor.submit(self.policies[c.id].decide, obs)
+            self._pending[c.id] = (future, obs.tick)
+            c.activity.type = "thinking"
+            return
+        future, asked_at = pending
+        if not future.done():
+            return
+        del self._pending[c.id]
+        c.activity.type = "idle"
+        try:
+            decision = future.result()
+        except Exception as err:  # a failed decision must never corrupt the world
+            self._log("decision_failed", c.id, f"{c.name} couldn't decide: {err}", success=False)
+            return
         if not isinstance(decision, Decision):
-            raise TypeError(f"policy for {c.id} returned {type(decision).__name__}, not Decision")
+            self._log("decision_failed", c.id, f"{c.name}'s policy gave no decision.", False)
+            return
+        age = self.village.tick - asked_at
+        if age > self.village.rules.max_decision_age:
+            self._log(
+                "decision_discarded",
+                c.id,
+                f"{c.name}'s decision took {age} ticks and was out of date, so it was dropped.",
+                success=False,
+            )
+            return
+        self._apply_decision(c, decision)
+
+    def _observe_for_decision(self, c: Citizen) -> Observation:
+        """Observe, then mark the delivered messages as shown to this citizen's policy."""
+        obs = self.observe(c.id)
+        if obs.new_messages:
+            c.seen_message_id = max(m.id for m in obs.new_messages)
+        return obs
+
+    def _apply_decision(self, c: Citizen, decision: Decision) -> None:
         if decision.current_goal and decision.current_goal != c.current_goal:
             c.current_goal = decision.current_goal
             self._log("goal_changed", c.id, f"{c.name}'s goal is now: {c.current_goal}")
@@ -203,12 +349,12 @@ class VillageEngine:
                 action=action.type,
             )
             return
-        self._schedule(c, action, decision.summary)
+        self._apply(c, action, decision.summary)
 
-    # --- actions ----------------------------------------------------------------
+    # --- validation (never changes state) ---------------------------------------
 
-    def validate(self, c: Citizen, action: MoveTo | Work | Consume | Rest | Wait) -> str | None:
-        """Why this action isn't allowed right now, or None if it is. Never changes state."""
+    def validate(self, c: Citizen, action: AnyAction) -> str | None:
+        """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
         if isinstance(action, MoveTo):
             place = v.buildings.get(action.destination_id)
@@ -238,13 +384,99 @@ class VillageEngine:
             if action.duration > r.max_duration:
                 return f"can rest at most {r.max_duration} ticks at a time"
             return None
-        if action.duration > r.max_duration:
-            return f"can wait at most {r.max_duration} ticks at a time"
+        if isinstance(action, Wait):
+            if action.duration > r.max_duration:
+                return f"can wait at most {r.max_duration} ticks at a time"
+            return None
+        if isinstance(action, SendMessage):
+            return self._check_partner(c, action.recipient_id) or self._check_message(c, action)
+        if isinstance(action, ProposeTrade):
+            return self._check_partner(c, action.recipient_id) or self._check_terms(
+                c, action.gives, action.requests
+            )
+        if isinstance(action, GiveGift):
+            return (
+                self._check_partner(c, action.recipient_id)
+                or self._check_bundle(c, action.items, "a gift")
+                or self._check_near(c, action.recipient_id)
+            )
+        # actions on an existing offer
+        offer = v.offers.get(action.offer_id)
+        if offer is None:
+            return f"there is no offer {action.offer_id!r}"
+        if offer.status != "pending":
+            return f"offer {offer.id} is already {offer.status}"
+        if isinstance(action, CancelTrade):
+            return None if offer.proposer == c.id else "only the proposer can cancel an offer"
+        if offer.recipient != c.id:
+            return f"offer {offer.id} isn't addressed to {c.name}"
+        if offer.visible_from > v.tick:
+            return f"offer {offer.id} hasn't arrived yet"
+        if isinstance(action, RejectTrade):
+            return None
+        if isinstance(action, CounterTrade):
+            return self._check_terms(c, action.gives, action.requests)
+        proposer = v.citizens[offer.proposer]  # AcceptTrade
+        return (
+            self._check_near(c, offer.proposer)
+            or self._lacks(proposer, offer.gives, f"{proposer.name} no longer has")
+            or self._lacks(c, offer.requests, f"{c.name} doesn't have")
+        )
+
+    def _check_partner(self, c: Citizen, other: str) -> str | None:
+        if other == c.id:
+            return "can't do that with yourself"
+        if other not in self.village.citizens:
+            return f"there is no citizen {other!r}"
         return None
 
-    def _schedule(
-        self, c: Citizen, action: MoveTo | Work | Consume | Rest | Wait, why: str
-    ) -> None:
+    def _check_message(self, c: Citizen, action: SendMessage) -> str | None:
+        r = self.village.rules
+        if len(action.text) > r.max_message_length:
+            return f"messages can be at most {r.max_message_length} characters"
+        if c.messages_sent_today >= r.max_messages_per_day:
+            return f"already sent {r.max_messages_per_day} messages today"
+        return None
+
+    def _check_terms(self, c: Citizen, gives: Items, requests: Items) -> str | None:
+        r = self.village.rules
+        if gives.total() == 0 or requests.total() == 0:
+            return "a barter must give at least one item and request at least one item"
+        for bundle in (gives, requests):
+            if any(n > r.max_trade_qty for n in bundle.nonzero().values()):
+                return f"at most {r.max_trade_qty} of any item per trade"
+        open_offers = sum(
+            o.proposer == c.id and o.status == "pending" for o in self.village.offers.values()
+        )
+        if open_offers >= r.max_open_offers:
+            return f"already has {r.max_open_offers} open offers"
+        return self._lacks(c, gives, f"{c.name} doesn't have")
+
+    def _check_bundle(self, c: Citizen, items: Items, what: str) -> str | None:
+        r = self.village.rules
+        if items.total() == 0:
+            return f"{what} must contain at least one item"
+        if any(n > r.max_trade_qty for n in items.nonzero().values()):
+            return f"at most {r.max_trade_qty} of any item at once"
+        return self._lacks(c, items, f"{c.name} doesn't have")
+
+    def _check_near(self, c: Citizen, other: str) -> str | None:
+        d = self.village.distance(c.id, other)
+        if d > self.village.rules.trade_distance:
+            return (
+                f"{self._name(other)} is {d} tiles away; "
+                "exchanging goods needs you on the same or a neighbouring tile"
+            )
+        return None
+
+    @staticmethod
+    def _lacks(c: Citizen, items: Items, prefix: str) -> str | None:
+        short = {k: n for k, n in items.nonzero().items() if c.count(k) < n}
+        return f"{prefix} {Items(**short).describe()}" if short else None
+
+    # --- applying actions -------------------------------------------------------
+
+    def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
         if isinstance(action, MoveTo):
@@ -283,9 +515,130 @@ class VillageEngine:
         elif isinstance(action, Rest):
             act.type, act.destination, act.remaining_ticks = "resting", c.home, action.duration
             self._log("rest_started", c.id, f"{c.name} lay down to rest.", summary=why)
-        else:
+        elif isinstance(action, Wait):
             act.type, act.destination, act.remaining_ticks = "waiting", None, action.duration
             self._log("wait_started", c.id, f"{c.name} is waiting.", summary=why)
+        elif isinstance(action, SendMessage):
+            msg = Message(
+                id=v.next_message_id,
+                sender=c.id,
+                recipient=action.recipient_id,
+                text=action.text,
+                sent_tick=v.tick,
+                deliver_tick=v.tick + 1,
+            )
+            v.next_message_id += 1
+            v.messages.append(msg)
+            c.messages_sent_today += 1
+            self._log(
+                "message_sent",
+                c.id,
+                f'{c.name} to {self._name(msg.recipient)}: "{msg.text}"',
+                target=msg.recipient,
+                summary=why,
+                message_id=msg.id,
+            )
+        elif isinstance(action, ProposeTrade):
+            offer = self._new_offer(c.id, action.recipient_id, action.gives, action.requests)
+            self._log(
+                "trade_proposed",
+                c.id,
+                f"{c.name} offered {self._name(offer.recipient)} {offer.gives.describe()} "
+                f"for {offer.requests.describe()} ({offer.id}).",
+                target=offer.recipient,
+                summary=why,
+                offer_id=offer.id,
+            )
+        elif isinstance(action, CounterTrade):
+            old = v.offers[action.offer_id]
+            old.status, old.resolved_tick = "countered", v.tick
+            new = self._new_offer(c.id, old.proposer, action.gives, action.requests, old.id)
+            self._log(
+                "trade_countered",
+                c.id,
+                f"{c.name} countered {old.id}: {new.gives.describe()} for "
+                f"{new.requests.describe()} ({new.id}).",
+                target=old.proposer,
+                summary=why,
+                offer_id=new.id,
+            )
+        elif isinstance(action, AcceptTrade):
+            offer = v.offers[action.offer_id]
+            proposer = v.citizens[offer.proposer]
+            self._transfer(proposer, c, offer.gives)  # validated above, so both sides succeed
+            self._transfer(c, proposer, offer.requests)
+            offer.status, offer.resolved_tick = "accepted", v.tick
+            self._log(
+                "trade_accepted",
+                c.id,
+                f"Trade done: {proposer.name} gave {offer.gives.describe()} to {c.name} "
+                f"for {offer.requests.describe()} ({offer.id}).",
+                target=proposer.id,
+                summary=why,
+                offer_id=offer.id,
+            )
+        elif isinstance(action, RejectTrade):
+            offer = v.offers[action.offer_id]
+            offer.status, offer.resolved_tick = "rejected", v.tick
+            self._log(
+                "trade_rejected",
+                c.id,
+                f"{c.name} turned down {self._name(offer.proposer)}'s offer {offer.id}.",
+                target=offer.proposer,
+                summary=why,
+                offer_id=offer.id,
+            )
+        elif isinstance(action, CancelTrade):
+            offer = v.offers[action.offer_id]
+            offer.status, offer.resolved_tick = "cancelled", v.tick
+            self._log(
+                "trade_cancelled",
+                c.id,
+                f"{c.name} withdrew offer {offer.id}.",
+                target=offer.recipient,
+                summary=why,
+                offer_id=offer.id,
+            )
+        elif isinstance(action, GiveGift):
+            other = v.citizens[action.recipient_id]
+            self._transfer(c, other, action.items)
+            self._log(
+                "gift_given",
+                c.id,
+                f"{c.name} gave {other.name} {action.items.describe()} as a gift.",
+                target=other.id,
+                summary=why,
+            )
+
+    def _new_offer(
+        self,
+        proposer: str,
+        recipient: str,
+        gives: Items,
+        requests: Items,
+        parent: str | None = None,
+    ) -> TradeOffer:
+        v = self.village
+        offer = TradeOffer(
+            id=f"offer-{v.next_offer_id}",
+            proposer=proposer,
+            recipient=recipient,
+            gives=gives.model_copy(),
+            requests=requests.model_copy(),
+            created_tick=v.tick,
+            visible_from=v.tick + 1,
+            expires_at=v.tick + v.rules.ticks_per_day,
+            parent_id=parent,
+        )
+        v.next_offer_id += 1
+        v.offers[offer.id] = offer
+        return offer
+
+    @staticmethod
+    def _transfer(giver: Citizen, receiver: Citizen, items: Items) -> None:
+        for item, n in items.nonzero().items():
+            giver.inventory[item] -= n
+            receiver.inventory[item] += n
 
     def _complete_work(self, c: Citizen) -> None:
         """Revalidate inputs, then apply the actual output in one go (spec §7)."""
@@ -332,6 +685,9 @@ class VillageEngine:
             return "the forest has no wood left"
         return None
 
+    def _name(self, cid: str) -> str:
+        return self.village.citizens[cid].name
+
     @staticmethod
     def _yield(base: int, hungry: bool) -> int:
         return math.floor(base / 2) if hungry else base
@@ -355,6 +711,7 @@ class VillageEngine:
         message: str,
         success: bool = True,
         summary: str = "",
+        target: str | None = None,
         **data: int | str,
     ) -> Event:
         event = Event(
@@ -362,6 +719,7 @@ class VillageEngine:
             tick=self.village.tick,
             type=kind,
             actor=actor,
+            target=target,
             success=success,
             message=message,
             summary=summary,

@@ -48,6 +48,7 @@ class VillageRunner:
     def reset(self) -> None:
         self.pause()
         with self.lock:
+            self.engine.close()
             self.engine = self.engine_factory()
 
     def close(self) -> None:
@@ -55,6 +56,7 @@ class VillageRunner:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
+        self.engine.close()
 
     def _loop(self) -> None:
         while not self._stop.is_set():

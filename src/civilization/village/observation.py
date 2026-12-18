@@ -3,7 +3,7 @@
 from pydantic import BaseModel
 
 from civilization.village.events import Event
-from civilization.village.model import Citizen, Rules, Tile
+from civilization.village.model import Citizen, Message, Rules, Tile, TradeOffer
 
 
 class PlaceInfo(BaseModel):
@@ -11,6 +11,18 @@ class PlaceInfo(BaseModel):
     name: str
     kind: str
     door: Tile
+
+
+class PublicCitizen(BaseModel):
+    """What anyone in the village can see about another citizen."""
+
+    id: str
+    name: str
+    occupation: str
+    location: str | None  # building id, or None when on the road
+    tile: Tile
+    activity: str
+    distance: int
 
 
 class Observation(BaseModel):
@@ -24,3 +36,9 @@ class Observation(BaseModel):
     visible_stock: dict[str, int]  # resource stock I can see from where I stand
     rules: Rules
     recent_results: list[Event]
+    citizens: list[PublicCitizen] = []
+    new_messages: list[Message] = []  # arrived since my last decision
+    conversation: list[Message] = []  # recent messages I sent or received
+    offers_for_me: list[TradeOffer] = []  # pending offers I can answer
+    my_offers: list[TradeOffer] = []  # my pending offers
+    triggers: list[str] = []  # why I'm being asked to decide now (set by the orchestrator)

@@ -21,7 +21,11 @@ function placeName(id) {
   return b ? b.name : id;
 }
 
-const ACTIVITY = { idle: "idle", moving: "walking", working: "working", resting: "resting", waiting: "waiting" };
+const ACTIVITY = { idle: "idle", thinking: "thinking", moving: "walking", working: "working", resting: "resting", waiting: "waiting" };
+const TALK = new Set(["message_sent"]);
+const TRADE = new Set(["trade_accepted", "gift_given"]);
+const OFFER = new Set(["trade_proposed", "trade_countered", "trade_rejected", "trade_cancelled", "trade_expired"]);
+const HIDDEN_IN_FEED = new Set(["message_delivered", "wait_started"]);
 const KIND_STYLE = {
   forest: { fill: "#4f7a45", roof: "#3c5f35" },
   workshop: { fill: "#9b7b5a", roof: "#6e5039" },
@@ -138,17 +142,38 @@ function citizenPositions(now) {
   return out;
 }
 
+// Citizens sharing a tile are fanned out so nobody is hidden behind someone else.
+function spread(pos) {
+  const byTile = {};
+  for (const c of state.snap.citizens) {
+    const key = `${Math.round(pos[c.id].x)},${Math.round(pos[c.id].y)}`;
+    (byTile[key] ||= []).push(c.id);
+  }
+  const offset = {};
+  for (const ids of Object.values(byTile)) {
+    ids.forEach((id, i) => {
+      offset[id] = ids.length === 1 ? 0 : (i - (ids.length - 1) / 2) * 24;
+    });
+  }
+  offset.crowded = new Set(Object.values(byTile).filter((ids) => ids.length > 1).flat());
+  offset.rank = Object.fromEntries(Object.values(byTile).flatMap((ids) => ids.map((id, i) => [id, i])));
+  return offset;
+}
+
 function drawCitizens(now) {
   const pos = citizenPositions(now);
+  const offset = spread(pos);
   for (const c of state.snap.citizens) {
-    const cx = pos[c.id].x * TILE + TILE / 2, cy = pos[c.id].y * TILE + TILE / 2;
+    const cx = pos[c.id].x * TILE + TILE / 2 + offset[c.id], cy = pos[c.id].y * TILE + TILE / 2;
     if (state.selected === c.id) {
       ctx.strokeStyle = "#c69a1e"; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(cx, cy, 19, 0, Math.PI * 2); ctx.stroke();
     }
+    const crowded = offset.crowded.has(c.id);
+    const radius = crowded ? 11 : 14;
     ctx.fillStyle = c.color;
     ctx.strokeStyle = "#22301e"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#fff";
     ctx.font = "700 14px Georgia, serif";
     ctx.textAlign = "center";
@@ -156,7 +181,8 @@ function drawCitizens(now) {
     if (c.activity !== "idle") {
       ctx.font = "12px 'Avenir Next', sans-serif";
       ctx.fillStyle = "#22301e";
-      ctx.fillText(ACTIVITY[c.activity], cx, cy - 20);
+      const below = crowded && offset.rank[c.id] % 2 === 1;
+      ctx.fillText(ACTIVITY[c.activity], cx, below ? cy + 26 : cy - 18);
     }
   }
   ctx.lineWidth = 1;
@@ -197,7 +223,8 @@ function updateHeader(snap) {
   $("time-of-day").textContent = timeOfDayName(snap);
   $("population").textContent = `${snap.population} citizens`;
   $("event").textContent = snap.active_event ? snap.active_event : "no active event";
-  $("woodlot").textContent = `forest: ${snap.woodlot_stock} wood`;
+  $("woodlot").textContent = `forest: ${snap.woodlot_stock} wood, ${snap.open_offers} open ${snap.open_offers === 1 ? "offer" : "offers"}`
+    + (snap.model_calls ? `, ${snap.model_calls} model decisions` : "");
   const play = $("play");
   play.textContent = snap.playing ? "Pause" : "Play";
   play.classList.toggle("playing", snap.playing);
@@ -281,6 +308,26 @@ async function renderInspector() {
   row("Energy", energy);
   parts.push(dl);
   if (c.last_summary) parts.push(el("p", `“${c.last_summary}”`, "said"));
+
+  const name = (id) => state.snap?.citizens.find((x) => x.id === id)?.name || id;
+  if (c.offers.length) {
+    const offers = el("ul", undefined, "recent");
+    for (const o of c.offers.slice().reverse()) {
+      const goods = (b) => Object.entries(b).filter(([, n]) => n).map(([k, n]) => `${n} ${k === "tools" && n === 1 ? "tool" : k}`).join(", ");
+      const give = goods(o.gives), want = goods(o.requests);
+      const dir = o.proposer === c.id ? `to ${name(o.recipient)}` : `from ${name(o.proposer)}`;
+      offers.append(el("li", `${o.id} ${dir}: ${give} for ${want}. ${o.status}`, o.status === "accepted" ? "done" : ""));
+    }
+    parts.push(el("h3", "Trades", "recent-title"), offers);
+  }
+  if (c.messages.length) {
+    const talk = el("ul", undefined, "recent talk");
+    for (const m of c.messages.slice().reverse()) {
+      const who = m.sender === c.id ? `to ${name(m.recipient)}` : `from ${name(m.sender)}`;
+      talk.append(el("li", `t${m.sent_tick} ${who}: “${m.text}”`));
+    }
+    parts.push(el("h3", "Conversations", "recent-title"), talk);
+  }
   const recent = el("ul", undefined, "recent");
   for (const e of c.recent_events.slice().reverse()) {
     recent.append(el("li", `t${e.tick}: ${e.message}`, e.success ? "" : "failed"));
@@ -297,7 +344,9 @@ function select(id) {
 
 function addToFeed(events, snap) {
   for (const e of events) {
-    const li = el("li", undefined, e.success ? "" : "failed");
+    if (HIDDEN_IN_FEED.has(e.type)) continue;
+    const kind = !e.success ? "failed" : TALK.has(e.type) ? "talk" : TRADE.has(e.type) ? "trade" : OFFER.has(e.type) ? "offer" : "";
+    const li = el("li", undefined, kind);
     const day = Math.floor(e.tick / snap.ticks_per_day);
     li.append(el("time", `d${day} t${e.tick % snap.ticks_per_day}`), e.message);
     state.feed.unshift(li);
@@ -360,7 +409,8 @@ canvas.addEventListener("click", (event) => {
   const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
   const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
   const pos = citizenPositions(performance.now());
-  const hit = state.snap.citizens.find((c) => Math.hypot(pos[c.id].x * TILE + TILE / 2 - x, pos[c.id].y * TILE + TILE / 2 - y) < 20);
+  const offset = spread(pos);
+  const hit = state.snap.citizens.find((c) => Math.hypot(pos[c.id].x * TILE + TILE / 2 + offset[c.id] - x, pos[c.id].y * TILE + TILE / 2 - y) < 16);
   if (hit) select(hit.id);
 });
 

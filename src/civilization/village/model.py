@@ -32,6 +32,62 @@ class Rules(BaseModel):
     woodlot_capacity: int = 30
     woodlot_regrowth: int = 3
     max_duration: int = 40
+    # communication and barter (M2)
+    max_message_length: int = 280
+    max_messages_per_day: int = 10
+    max_open_offers: int = 3
+    max_trade_qty: int = 20
+    trade_distance: int = 1  # same or neighbouring tile
+    max_decision_age: int = 10  # ticks before a slow decision is discarded as stale
+
+
+class Items(BaseModel):
+    """A bundle of goods. Quantities are non-negative integers."""
+
+    food: int = Field(0, ge=0)
+    wood: int = Field(0, ge=0)
+    tools: int = Field(0, ge=0)
+
+    def total(self) -> int:
+        return self.food + self.wood + self.tools
+
+    def nonzero(self) -> dict[str, int]:
+        return {k: v for k, v in self.model_dump().items() if v}
+
+    def describe(self) -> str:
+        parts = [
+            f"{n} {'tool' if item == 'tools' and n == 1 else item}"
+            for item, n in self.nonzero().items()
+        ]
+        return ", ".join(parts) if parts else "nothing"
+
+
+class Message(BaseModel):
+    id: int
+    sender: str
+    recipient: str
+    text: str
+    sent_tick: int
+    deliver_tick: int
+
+
+OfferStatus = Literal["pending", "accepted", "rejected", "countered", "cancelled", "expired"]
+
+
+class TradeOffer(BaseModel):
+    """A structured barter offer: the proposer gives `gives` and asks for `requests`."""
+
+    id: str
+    proposer: str
+    recipient: str
+    gives: Items
+    requests: Items
+    status: OfferStatus = "pending"
+    created_tick: int
+    visible_from: int  # the recipient sees it from the next tick, like a message
+    expires_at: int
+    parent_id: str | None = None  # the offer this one counters
+    resolved_tick: int | None = None
 
 
 class Rect(BaseModel):
@@ -74,7 +130,7 @@ class Needs(BaseModel):
 
 
 class Activity(BaseModel):
-    type: Literal["idle", "moving", "working", "resting", "waiting"] = "idle"
+    type: Literal["idle", "thinking", "moving", "working", "resting", "waiting"] = "idle"
     destination: str | None = None
     path: list[Tile] = []
     remaining_ticks: int = 0
@@ -98,6 +154,8 @@ class Citizen(BaseModel):
     equipped_tool_uses: int = 0
     activity: Activity = Activity()
     last_summary: str = ""
+    messages_sent_today: int = 0
+    seen_message_id: int = 0  # messages up to this id were shown to the policy
 
     @model_validator(mode="after")
     def _fill_inventory(self) -> "Citizen":
@@ -126,6 +184,10 @@ class Village(BaseModel):
     obstacles: list[Obstacle] = []
     citizens: dict[str, Citizen]
     woodlot_stock: int = 30
+    messages: list[Message] = []
+    offers: dict[str, TradeOffer] = {}
+    next_message_id: int = 1
+    next_offer_id: int = 1
 
     @model_validator(mode="after")
     def _check(self) -> "Village":
@@ -157,6 +219,10 @@ class Village(BaseModel):
     def walkable(self, tile: Tile) -> bool:
         x, y = tile
         return 0 <= x < self.width and 0 <= y < self.height and tile not in self.walls()
+
+    def distance(self, a: str, b: str) -> int:
+        ca, cb = self.citizens[a], self.citizens[b]
+        return abs(ca.x - cb.x) + abs(ca.y - cb.y)
 
     def building_at(self, tile: Tile) -> Building | None:
         """The building whose door is on this tile (where work, rest and meetings happen)."""

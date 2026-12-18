@@ -1,0 +1,107 @@
+"""An LLM-backed village policy, with a hand-written tool loop (no agent framework).
+
+One decision is one short conversation:
+  turn prompt -> model calls a tool -> parse into a Decision -> return it to the engine.
+If the model calls no tool, it gets one nudge. If the arguments don't parse, it gets the
+error back once to correct them. After that, or when the model is unavailable, declines,
+or the call budget is spent, the citizen waits instead of acting on a made-up decision.
+"""
+
+from collections import deque
+
+from pydantic import BaseModel, ValidationError
+
+from civilization.llm.budget import CallBudget
+from civilization.llm.types import (
+    LLMClient,
+    LLMError,
+    Message,
+    ToolResult,
+    ToolResultsMessage,
+    Usage,
+    UserMessage,
+)
+from civilization.village.actions import Decision, Wait
+from civilization.village.observation import Observation
+from civilization.village.prompts import system_prompt, turn_prompt
+from civilization.village.tools import ACTION_TOOL_NAMES, ACTION_TOOLS, parse_decision
+
+NO_TOOL_NUDGE = "Please act now by calling exactly one of the tools."
+MAX_ATTEMPTS = 2  # the first answer plus one correction
+
+
+class DecisionTrace(BaseModel):
+    """A record of one decision, for debugging. Not shown to other citizens."""
+
+    tick: int
+    triggers: list[str]
+    prompt: str
+    outcome: str
+    calls: int = 0
+    usage: Usage = Usage()
+
+
+class VillageLLMPolicy:
+    def __init__(
+        self,
+        client: LLMClient,
+        budget: CallBudget | None = None,
+        max_tokens: int = 2048,
+        keep_traces: int = 30,
+    ) -> None:
+        self.client = client
+        self.budget = budget
+        self.max_tokens = max_tokens
+        self.traces: deque[DecisionTrace] = deque(maxlen=keep_traces)
+
+    def decide(self, obs: Observation) -> Decision:
+        system = system_prompt(obs)
+        prompt = turn_prompt(obs)
+        trace = DecisionTrace(tick=obs.tick, triggers=obs.triggers, prompt=prompt, outcome="")
+        self.traces.append(trace)
+        messages: list[Message] = [UserMessage(content=prompt)]
+        for _ in range(MAX_ATTEMPTS):
+            if self.budget is not None and not self.budget.try_acquire():
+                return self._fallback(trace, "the village's model-call budget is used up")
+            try:
+                response = self.client.complete(system, messages, ACTION_TOOLS, self.max_tokens)
+            except LLMError as err:
+                if err.fatal:
+                    raise
+                return self._fallback(trace, f"the model was unavailable ({err})")
+            trace.calls += 1
+            trace.usage = trace.usage + response.usage
+            if self.budget is not None:
+                self.budget.record(response.usage)
+            if response.stop_reason == "refusal":
+                return self._fallback(trace, "the model declined to answer")
+            calls = [c for c in response.tool_calls if c.name in ACTION_TOOL_NAMES]
+            if not calls:
+                messages += [response.as_message(), UserMessage(content=NO_TOOL_NUDGE)]
+                continue
+            try:
+                decision = parse_decision(calls[0])
+            except ValidationError as err:
+                problems = "; ".join(
+                    f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in err.errors()
+                )
+                results = [
+                    ToolResult(
+                        call_id=c.id,
+                        content=f"Invalid arguments ({problems}). Call the tool again correctly."
+                        if c is calls[0]
+                        else "Ignored: only one action per turn.",
+                        is_error=True,
+                    )
+                    for c in response.tool_calls
+                ]
+                messages += [response.as_message(), ToolResultsMessage(results=results)]
+                continue
+            trace.outcome = f"{decision.action.type}: {decision.summary}"
+            return decision
+        return self._fallback(trace, "no valid action after a correction")
+
+    @staticmethod
+    def _fallback(trace: DecisionTrace, reason: str) -> Decision:
+        trace.outcome = f"fallback: {reason}"
+        return Decision(action=Wait(duration=3), summary=f"(no decision: {reason})")

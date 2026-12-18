@@ -131,3 +131,10 @@ button.quiet { border-color: transparent; text-decoration: underline; background
   .clock { grid-template-columns: 1fr; grid-template-areas: "time" "facts" "controls"; }
   .controls { justify-content: flex-start; }
 }
+
+.feed .talk { font-style: italic; }
+.feed .trade { font-weight: 600; }
+.feed .trade::before { content: "⇄ "; }
+.feed .offer { color: var(--pine-soft); }
+.recent .done { font-weight: 600; }
+.recent.talk li { font-style: italic; }

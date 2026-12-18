@@ -124,6 +124,12 @@ def main(argv: list[str] | None = None) -> int:
     village_parser.add_argument(
         "--ticks", type=int, help="run this many ticks in the terminal instead of serving the page"
     )
+    village_parser.add_argument(
+        "--policy",
+        choices=["mock", "llm"],
+        default="mock",
+        help="mock: deterministic rules (free); llm: citizens decide with Claude (uses the API)",
+    )
 
     args = parser.parse_args(argv)
     load_dotenv()
@@ -160,25 +166,37 @@ def main(argv: list[str] | None = None) -> int:
         store = RunStore(args.db) if args.db else None
         uvicorn.run(create_app(store), host=args.host, port=args.port)
     elif args.command == "village":
-        run_village(args.host, args.port, args.ticks)
+        run_village(args.host, args.port, args.ticks, args.policy)
     return 0
 
 
-def run_village(host: str, port: int, ticks: int | None) -> None:
-    from civilization.village.engine import default_engine
+def run_village(host: str, port: int, ticks: int | None, policy: str = "mock") -> None:
+    from civilization.village.factory import build_village
 
     if ticks is not None:
-        engine = default_engine()
+        engine, budget = build_village(policy, background_decisions=False)
         per_day = engine.village.rules.ticks_per_day
-        for event in engine.run(ticks):
-            mark = "" if event.success else "  [failed]"
-            print(f"day {event.tick // per_day} t{event.tick % per_day:02d}  {event.message}{mark}")
+        quiet = {"message_delivered", "wait_started"}
+        for _ in range(ticks):
+            for event in engine.step():
+                if event.type in quiet:
+                    continue
+                mark = "" if event.success else "  [failed]"
+                why = f'  ("{event.summary}")' if event.summary and policy == "llm" else ""
+                stamp = f"day {event.tick // per_day} t{event.tick % per_day:02d}"
+                print(f"{stamp}  {event.message}{mark}{why}", flush=True)
         for c in engine.village.citizens.values():
             print(f"{c.name}: {c.inventory}, hunger {c.needs.hunger}, energy {c.needs.energy}")
+        if budget is not None:
+            u = budget.usage
+            print(
+                f"model calls: {budget.calls}; tokens in {u.input_tokens}, out {u.output_tokens}, "
+                f"cache read {u.cache_read_tokens}"
+            )
         return
     import uvicorn
 
     from civilization.village.api import create_village_app
 
-    print(f"Village running at http://{host}:{port}")
-    uvicorn.run(create_village_app(), host=host, port=port)
+    print(f"Village running at http://{host}:{port} ({policy} policy)")
+    uvicorn.run(create_village_app(lambda: build_village(policy)[0]), host=host, port=port)

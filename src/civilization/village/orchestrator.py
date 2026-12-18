@@ -1,0 +1,93 @@
+"""Decides *when* a citizen's real policy (the LLM) is consulted (spec §5).
+
+The model is called only on a meaningful trigger: the first decision, a new day, a new
+message or offer, an answer to one of my offers, a need crossing a threshold, a failed
+action, or the end of a non-routine action (arrival, rest, a trade). Otherwise a citizen who
+was working simply keeps working, without a model call. A per-citizen daily cap bounds
+cost; once it's used up the citizen continues its routine or waits.
+"""
+
+from civilization.village.actions import Decision, Wait, Work
+from civilization.village.model import WORKPLACE
+from civilization.village.observation import Observation
+from civilization.village.policy import Policy
+
+
+def triggers(prev: Observation | None, last: Decision | None, obs: Observation) -> list[str]:
+    """Why this moment is worth a fresh decision. Empty means nothing meaningful changed."""
+    if prev is None or last is None:
+        return ["this is your first decision"]
+    reasons = []
+    rules = obs.rules
+    if obs.day != prev.day:
+        reasons.append(f"a new day (day {obs.day}) has begun")
+    if obs.new_messages:
+        senders = sorted({m.sender for m in obs.new_messages})
+        reasons.append(
+            f"you received {len(obs.new_messages)} new message(s) from {', '.join(senders)}"
+        )
+    seen = {o.id for o in prev.offers_for_me}
+    fresh = [o.id for o in obs.offers_for_me if o.id not in seen]
+    if fresh:
+        reasons.append(f"you received trade offer(s) {', '.join(fresh)}")
+    still_open = {o.id for o in obs.my_offers}
+    answered = [o.id for o in prev.my_offers if o.id not in still_open]
+    if answered:
+        reasons.append(f"your offer(s) {', '.join(answered)} were answered or expired")
+    if prev.me.needs.hunger < rules.hungry_at <= obs.me.needs.hunger:
+        reasons.append("you have become hungry")
+    tired = rules.min_work_energy + rules.work_energy_cost
+    if prev.me.needs.energy >= tired > obs.me.needs.energy:
+        reasons.append("you are getting tired")
+    last_seen = max((e.id for e in prev.recent_results), default=0)
+    failures = [
+        e for e in obs.recent_results if e.id > last_seen and not e.success and e.actor == obs.me.id
+    ]
+    if failures:
+        reasons.append(f"something didn't work: {failures[-1].message}")
+    if not isinstance(last.action, Work):
+        reasons.append(f"your last action ({last.action.type.replace('_', ' ')}) has finished")
+    return reasons
+
+
+class TriggeredPolicy:
+    def __init__(self, inner: Policy, max_calls_per_day: int = 20) -> None:
+        self.inner = inner
+        self.max_calls_per_day = max_calls_per_day
+        self.calls = 0
+        self.calls_today = 0
+        self.routine_decisions = 0
+        self._day = -1
+        self._prev: Observation | None = None
+        self._last: Decision | None = None
+
+    def decide(self, obs: Observation) -> Decision:
+        if obs.day != self._day:
+            self._day, self.calls_today = obs.day, 0
+        reasons = triggers(self._prev, self._last, obs)
+        self._prev = obs
+        routine = self._routine(obs)
+        if not reasons and routine is not None:
+            self.routine_decisions += 1
+            return routine
+        if self.calls_today >= self.max_calls_per_day:
+            fallback = routine or Decision(
+                action=Wait(duration=5), summary="(no decisions left today, so I wait)"
+            )
+            self._last = fallback
+            return fallback
+        self.calls += 1
+        self.calls_today += 1
+        decision = self.inner.decide(obs.model_copy(update={"triggers": reasons}))
+        self._last = decision
+        return decision
+
+    def _routine(self, obs: Observation) -> Decision | None:
+        """Keep doing the same work, if that's still possible."""
+        last = self._last
+        if last is None or not isinstance(last.action, Work):
+            return None
+        me = obs.me
+        if obs.location != WORKPLACE[me.occupation] or me.needs.energy < obs.rules.min_work_energy:
+            return None
+        return Decision(action=Work(use_tool=last.action.use_tool), summary="(continuing my work)")
