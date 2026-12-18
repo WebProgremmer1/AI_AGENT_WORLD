@@ -14,6 +14,10 @@ from civilization.memory import (
 )
 
 
+def quiet_mind(*args, **kwargs):
+    return LLMMind(*args, reflect_and_plan=False, **kwargs)
+
+
 def ev(**kwargs):
     return Event(tick=1, kind="action", **kwargs)
 
@@ -69,7 +73,7 @@ def test_llm_agent_remembers_beyond_the_last_tick(agent_factory):
     world = make_world(agent_factory("ada"), agent_factory("bram"))
     client = FakeLLMClient(lambda system, messages, tools: tool_response("wait", thought=""))
     bram = FixedMind(Say(to="ada", message="meet me at the field"))
-    sim = Simulation(world, {"ada": LLMMind(client), "bram": bram})
+    sim = Simulation(world, {"ada": quiet_mind(client), "bram": bram})
     sim.run(3)
     tick1_prompt = client.requests[1]["messages"][0].content
     tick2_prompt = client.requests[2]["messages"][0].content

@@ -63,6 +63,7 @@ class Simulation:
         return Observation(
             tick=self.world.tick,
             day=self.world.day,
+            ticks_per_day=self.world.ticks_per_day,
             me=agent.model_copy(deep=True),
             location=agent.location,
             neighbors=sorted(here.neighbors),

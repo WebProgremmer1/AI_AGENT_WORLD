@@ -85,3 +85,47 @@ def memories_from_events(events: list[Event], me: str) -> list[MemoryEntry]:
         MemoryEntry(tick=e.tick, text=describe_event(e, me), importance=importance_of(e, me))
         for e in events
     ]
+
+
+# --- Retrieval -------------------------------------------------------------
+#
+# Which memories should an agent "bring to mind" right now? Following the
+# Generative Agents paper (Park et al., 2023), each memory is scored by
+#   recency    - recent memories are fresher (exponential decay per tick)
+#   importance - big events matter longer (the 1..10 score)
+#   relevance  - how related it is to what the agent is thinking about
+# The paper measures relevance with embeddings; we use keyword overlap so
+# there is no extra dependency. `relevance` is a plain function you can swap.
+
+_STOPWORDS = frozenset(
+    "a an the and or but to of in on at for with from by is are was were be been i me my "
+    "you your he she it its we they them this that did do does not no yes so as".split()
+)
+
+
+def keywords(text: str) -> set[str]:
+    words = "".join(c.lower() if c.isalnum() else " " for c in text).split()
+    return {w for w in words if w not in _STOPWORDS and len(w) > 1}
+
+
+def relevance(query: str, text: str) -> float:
+    """Share of the query's keywords that appear in the text (0..1)."""
+    wanted = keywords(query)
+    return len(wanted & keywords(text)) / len(wanted) if wanted else 0.0
+
+
+def retrieve(
+    entries: list[MemoryEntry],
+    query: str,
+    now: int,
+    k: int = 6,
+    recency_decay: float = 0.98,
+) -> list[MemoryEntry]:
+    """Top-k memories by recency + importance + relevance, oldest first."""
+
+    def score(entry: MemoryEntry) -> float:
+        recency = recency_decay ** max(0, now - entry.tick)
+        return recency + entry.importance / 10 + relevance(query, entry.text)
+
+    best = sorted(entries, key=score, reverse=True)[:k]
+    return sorted(best, key=lambda e: e.tick)

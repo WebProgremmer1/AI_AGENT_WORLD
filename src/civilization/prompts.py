@@ -35,12 +35,15 @@ Town roads:
 {roads}
 
 Each turn, decide what to do and act by calling exactly ONE action tool. \
+You may first call recall to search your memory. \
 You can talk to people at your location with the say tool; others may \
 help you, trade with you, or compete with you. Stay in character and pursue \
 your goals while keeping yourself alive."""
 
 
-def turn_prompt(observation: Observation, memories: list[MemoryEntry] | None = None) -> str:
+def turn_prompt(
+    observation: Observation, memories: list[MemoryEntry] | None = None, plan: str = ""
+) -> str:
     me = observation.me
     inventory = ", ".join(f"{n} {item}" for item, n in sorted(me.inventory.items())) or "nothing"
     resources = (
@@ -78,6 +81,9 @@ def turn_prompt(observation: Observation, memories: list[MemoryEntry] | None = N
             f"{rel.gifts_received} gifts from them)"
             for other, rel in sorted(me.relationships.items())
         ]
+    if plan:
+        lines.append("Your plan for today:")
+        lines += [f"- {step}" for step in plan.splitlines()]
     if memories:
         lines.append("Things you remember (oldest first):")
         lines += [f"- [tick {m.tick}] {m.text}" for m in memories]
@@ -90,3 +96,39 @@ def turn_prompt(observation: Observation, memories: list[MemoryEntry] | None = N
             lines.append(f"- {text}")
     lines.append("What do you do?")
     return "\n".join(lines)
+
+
+def situation_query(observation: Observation) -> str:
+    """Keywords describing the agent's current concerns, used for retrieval."""
+    me = observation.me
+    parts = [observation.location, *observation.others_here, me.goal]
+    if me.needs.satiety < 50:
+        parts += ["food", "hungry", "eat", "meal", "bread"]
+    if me.needs.energy < 40:
+        parts += ["rest", "tired"]
+    parts += [o.from_agent for o in observation.offers_for_me]
+    return " ".join(parts)
+
+
+def reflection_prompt(me: AgentState, day: int, memories: list[MemoryEntry]) -> str:
+    diary = "\n".join(f"- [tick {m.tick}] {m.text}" for m in memories) or "- (nothing happened)"
+    return f"""Day {day} is over. Here is what you, {me.name}, noticed today:
+{diary}
+
+Reflect on your day. Write 2 to 4 short insights, one per line, about the people
+you met, how the town's economy works, and how you are doing toward your goal.
+Each line should be a lesson you will want to remember tomorrow. No preamble."""
+
+
+def plan_prompt(observation: Observation, reflections: list[MemoryEntry]) -> str:
+    me = observation.me
+    lessons = "\n".join(f"- {r.text}" for r in reflections) or "- (none yet)"
+    inventory = ", ".join(f"{n} {item}" for item, n in sorted(me.inventory.items())) or "nothing"
+    return f"""A new day ({observation.day}) begins. You are at the {observation.location}, \
+satiety {me.needs.satiety}, energy {me.needs.energy}, carrying {inventory}.
+Your long-term goal: {me.goal or "live well"}.
+Lessons you have learned:
+{lessons}
+
+Write a short plan for today: 3 to 5 concrete steps, one per line, \
+that keep you alive and move you toward your goal. No preamble."""

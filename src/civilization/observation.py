@@ -13,6 +13,7 @@ from civilization.world import AgentState, Rules, TradeOffer
 class Observation(BaseModel):
     tick: int
     day: int
+    ticks_per_day: int
     me: AgentState
     location: str
     neighbors: list[str]

@@ -116,6 +116,22 @@ ACTION_TOOLS: list[ToolSpec] = [
 
 ACTION_TOOL_NAMES = {tool.name for tool in ACTION_TOOLS}
 
+# An information tool: it does not end the turn. Its result goes back to the
+# model, which then decides (possibly calling more tools) before acting.
+RECALL_TOOL = ToolSpec(
+    name="recall",
+    description=(
+        "Search your memory before acting, e.g. 'who has wood' or 'what did Bram promise'. "
+        "Returns your most relevant memories. Does not use up your turn."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {"query": _string("What you want to remember.")},
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+)
+
 
 def parse_action_call(name: str, arguments: dict[str, Any]) -> Action:
     """Turn a tool call into a typed Action. Raises pydantic.ValidationError."""
