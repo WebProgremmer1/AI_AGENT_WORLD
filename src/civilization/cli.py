@@ -1,21 +1,23 @@
-"""Command line: run the default town and print a timeline.
+"""Command line interface.
 
 uv run civilization run --ticks 50 --seed 1
-uv run civilization run --mind llm --ticks 10 --show-thoughts
-uv run civilization run --agents 15 --ticks 72 --hide-waits
+uv run civilization run --agents 15 --ticks 72 --hide-waits --db runs.sqlite
+uv run civilization run --mind llm --agents 12 --ticks 24 --parallel 6 --show-thoughts
+uv run civilization runs --db runs.sqlite
+uv run civilization replay 1 --db runs.sqlite
+uv run civilization serve --db runs.sqlite
 """
 
 import argparse
 from collections.abc import Callable
 
-from civilization.config import load_dotenv, load_settings
+from civilization.config import load_dotenv
 from civilization.engine import Simulation
 from civilization.events import Event
+from civilization.factory import build_simulation
 from civilization.llm.budget import CallBudget
 from civilization.metrics import compute_metrics, format_metrics
-from civilization.minds import Mind
-from civilization.scenario import default_minds, default_world
-from civilization.town import generate_town, scripted_minds
+from civilization.persistence import Recorder, RunStore
 from civilization.world import World
 
 
@@ -44,45 +46,31 @@ def format_summary(world: World) -> list[str]:
     return lines
 
 
-def build_simulation(
-    mind_kind: str, seed: int, agents: int = 0, parallel: int = 1
-) -> tuple[Simulation, CallBudget | None]:
-    """agents=0 means the small 3-person default town."""
-    world = generate_town(agents, seed) if agents else default_world()
-    if mind_kind == "scripted":
-        minds = scripted_minds(world, seed) if agents else default_minds()
-        return Simulation(world, minds, seed=seed, parallel_decisions=parallel), None
-    from civilization.llm.anthropic_client import AnthropicClient
-    from civilization.llm_mind import LLMMind
-
-    settings = load_settings()
-    client = AnthropicClient(
-        model=settings.model, effort=settings.effort, use_fallbacks=settings.use_fallbacks
-    )
-    budget = CallBudget(settings.max_llm_calls)
-    minds: dict[str, Mind] = {aid: LLMMind(client, budget) for aid in world.agents}
-    return Simulation(world, minds, seed=seed, parallel_decisions=parallel), budget
-
-
 def run(
     sim: Simulation,
     ticks: int,
     hide_waits: bool = False,
     show_thoughts: bool = False,
     budget: CallBudget | None = None,
+    recorder: Recorder | None = None,
     out: Callable[[str], None] = print,
 ) -> None:
     for _ in range(ticks):
         if budget is not None and budget.exhausted:
             out(f"(stopping: LLM call budget of {budget.max_calls} used up)")
             break
-        for event in sim.step():
+        events = sim.step()
+        if recorder:
+            recorder.record(sim.world, events)
+        for event in events:
             if hide_waits and event.action == "wait":
                 continue
             out(format_event(event, show_thoughts))
         if sim.world.tick % sim.world.ticks_per_day == 0:
             for line in format_summary(sim.world):
                 out(line)
+    if recorder:
+        recorder.finish(sim.world)
     if sim.world.tick % sim.world.ticks_per_day != 0:
         for line in format_summary(sim.world):
             out(line)
@@ -99,7 +87,8 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="civilization")
     commands = parser.add_subparsers(dest="command", required=True)
-    run_parser = commands.add_parser("run", help="run the default town")
+
+    run_parser = commands.add_parser("run", help="run a simulation")
     run_parser.add_argument("--ticks", type=int, default=50)
     run_parser.add_argument("--seed", type=int, default=1)
     run_parser.add_argument("--mind", choices=["scripted", "llm"], default="scripted")
@@ -111,10 +100,53 @@ def main(argv: list[str] | None = None) -> int:
     )
     run_parser.add_argument("--hide-waits", action="store_true", help="omit 'wait' events")
     run_parser.add_argument("--show-thoughts", action="store_true", help="print agent reasoning")
+    run_parser.add_argument("--db", help="record the run in this SQLite file")
+
+    runs_parser = commands.add_parser("runs", help="list recorded runs")
+    runs_parser.add_argument("--db", required=True)
+
+    replay_parser = commands.add_parser("replay", help="print a recorded run")
+    replay_parser.add_argument("run_id", type=int)
+    replay_parser.add_argument("--db", required=True)
+    replay_parser.add_argument("--show-thoughts", action="store_true")
+
+    serve_parser = commands.add_parser("serve", help="start the HTTP API")
+    serve_parser.add_argument("--db", help="record API runs in this SQLite file")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8000)
+
     args = parser.parse_args(argv)
+    load_dotenv()
 
     if args.command == "run":
-        load_dotenv()
         sim, budget = build_simulation(args.mind, args.seed, args.agents, args.parallel)
-        run(sim, args.ticks, args.hide_waits, args.show_thoughts, budget)
+        recorder = None
+        if args.db:
+            store = RunStore(args.db)
+            run_id = store.create_run(args.seed, len(sim.world.agents), args.mind)
+            recorder = Recorder(store, run_id)
+            print(f"(recording as run {run_id} in {args.db})")
+        run(sim, args.ticks, args.hide_waits, args.show_thoughts, budget, recorder)
+    elif args.command == "runs":
+        for info in RunStore(args.db).runs():
+            print(
+                f"run {info.id}: {info.created_at}  {info.agents} agents, {info.mind}, "
+                f"seed {info.seed}, {info.events} events, last tick {info.last_tick}"
+            )
+    elif args.command == "replay":
+        store = RunStore(args.db)
+        events = store.events(args.run_id)
+        for event in events:
+            print(format_event(event, args.show_thoughts))
+        world = store.latest_snapshot(args.run_id)
+        if world is not None:
+            for line in format_summary(world) + format_metrics(compute_metrics(world, events)):
+                print(line)
+    elif args.command == "serve":
+        import uvicorn
+
+        from civilization.api import create_app
+
+        store = RunStore(args.db) if args.db else None
+        uvicorn.run(create_app(store), host=args.host, port=args.port)
     return 0
