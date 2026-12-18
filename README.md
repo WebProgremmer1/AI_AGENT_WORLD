@@ -10,6 +10,22 @@ uv sync
 cp .env.example .env   # add your ANTHROPIC_API_KEY
 ```
 
+## Running
+
+```bash
+uv run civilization run --ticks 48 --hide-waits                 # 3 scripted agents
+uv run civilization run --agents 15 --ticks 96 --hide-waits     # 15 scripted agents, weather
+uv run civilization run --mind llm --ticks 6 --show-thoughts    # 3 LLM agents (uses the API)
+uv run civilization run --mind llm --agents 12 --ticks 24 --parallel 6 --db runs.sqlite
+uv run civilization runs --db runs.sqlite
+uv run civilization replay 1 --db runs.sqlite --show-thoughts
+uv run civilization serve --db runs.sqlite                      # API docs at http://127.0.0.1:8000/docs
+```
+
+LLM runs need Anthropic credentials (`ant auth login`, or set `ANTHROPIC_API_KEY` in `.env`).
+They cost money: every agent makes at least one call per tick, plus a plan and a reflection
+per day. `CIV_MAX_LLM_CALLS` (default 500) is a hard cap per run.
+
 ## Checks
 
 ```bash

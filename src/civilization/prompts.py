@@ -86,7 +86,8 @@ def turn_prompt(
         lines += [f"- {step}" for step in plan.splitlines()]
     if memories:
         lines.append("Things you remember (oldest first):")
-        lines += [f"- [tick {m.tick}] {m.text}" for m in memories]
+        labels = {"reflection": ", insight", "plan": ", plan"}
+        lines += [f"- [tick {m.tick}{labels.get(m.kind, '')}] {m.text}" for m in memories]
     if observation.recent_events:
         lines.append("What happened last tick:")
         for event in observation.recent_events:

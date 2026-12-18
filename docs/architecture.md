@@ -1,120 +1,100 @@
 # Architecture
 
-> Status: **Draft v0.1**. This describes the target shape. Modules are added only when a milestone needs them.
+> Status: **v0.7**, matching the code after milestones M1–M7 (M8, the visual frontend, is not built yet).
 
 ## Core idea: the LLM proposes, the engine disposes
 
-The most important decision in this project is a hard boundary between **reasoning** and **simulation**:
+The key decision in this project is a hard boundary between **reasoning** and **simulation**:
 
 - The **simulation engine** owns the world state. It is plain, deterministic Python and is the only code allowed to change state.
-- The **agent mind** (LLM-backed) only *reads* an observation and *returns a proposed action*.
-- Every proposal is treated as **untrusted input**: it is parsed into a typed model, validated against the world rules, and only then applied.
+- A **mind** (rule-based or LLM-backed) only *reads* an observation and *returns a proposed action*.
+- Every proposal is **untrusted input**. It passes two gates: Pydantic parses the tool call into a typed action (schema), then the engine's `validate` checks it against the world rules (legality). Only then is it applied.
 
 Why this matters:
-- **Safety and correctness:** an LLM can hallucinate items, locations or agents. Validation means a hallucination becomes a rejected action, not corrupted state.
-- **Testability:** the engine can be tested with scripted agents and no LLM at all.
-- **Replaceability:** swapping the LLM, the prompt or the whole reasoning strategy doesn't touch the simulation rules.
+- **Correctness and safety:** an LLM can hallucinate items, places or people. That produces a rejected action with a reason, not corrupted state.
+- **Testability:** the engine is tested with scripted minds, and LLM minds with a fake client. No test touches the network.
+- **Replaceability:** the LLM provider, the prompts or the whole reasoning strategy can change without touching the simulation rules.
 
-## The agent loop (one turn)
+## One tick
 
 ```
-          ┌──────────────── Simulation engine (owns state) ────────────────┐
-          │                                                                │
- world ──►│ 1. build_observation(agent)  ──►  Observation (read-only view) │
- state    │                                         │                      │
-          └─────────────────────────────────────────┼──────────────────────┘
-                                                    ▼
-          ┌──────────────── Agent mind (no state access) ──────────────────┐
-          │ 2. build prompt (persona + goals + memories + observation)     │
-          │ 3. LLMClient.complete(...)          ──►  raw response          │
-          │ 4. parse into ActionProposal (Pydantic), retry if malformed    │
-          └─────────────────────────────────────────┬──────────────────────┘
-                                                    ▼
-          ┌──────────────── Simulation engine ─────────────────────────────┐
-          │ 5. validate(proposal, world)  ── invalid ──► Rejected event    │
-          │ 6. apply(action)  ──►  state change + Events                   │
-          │ 7. events become memories for the agents who perceived them    │
-          └────────────────────────────────────────────────────────────────┘
+ ┌──────────────────────── Simulation.step() ────────────────────────┐
+ │ 0. Morning? roll today's weather (seeded), announce it            │
+ │ 1. DECIDE  – build an Observation (deep copy) for every agent     │
+ │             from the SAME pre-tick state; call mind.decide() for  │
+ │             all of them (optionally in a thread pool)             │
+ │ 2. RESOLVE – validate + apply proposals in fixed phases:          │
+ │             self → gather → respond → give → offer → talk → move  │
+ │             (seeded shuffle inside a phase settles conflicts)     │
+ │ 3. UPDATE  – needs decay, offers expire, resources regrow         │
+ │ 4. Events from this tick become next tick's perceptions           │
+ └───────────────────────────────────────────────────────────────────┘
 ```
 
-A **tick** has two halves:
+**Why phases instead of first-come-first-served:** the outcome depends only on the proposals and the seed, never on which LLM call returned first. Runs with a fake LLM are fully reproducible, and conflicts like two agents taking the last food are settled fairly. Movement goes last so agents interact where they started the tick. Trade answers go before new offers, and an offer can only be answered from the next tick on, so nobody reacts to something they could not have seen.
 
-1. **Decide:** steps 1–4 run for **every agent against the same frozen snapshot** of the world. These calls are independent, so they can later run concurrently.
-2. **Resolve:** steps 5–7 run for all proposals together, using the rules below. After that come world updates such as need decay and resource regeneration.
+## Inside an LLM mind (`llm_mind.py`)
 
-## Simultaneous resolution
+```
+decide(observation)
+ ├─ first turn of a day?  → reflect on yesterday (LLM, text) → insights into memory
+ │                          → plan today (LLM, text)          → plan shown every turn
+ ├─ bring to mind: recent memories + retrieve(older, situation keywords)
+ ├─ store this tick's perceptions as first-person memories
+ └─ tool loop (≤ max_steps calls)
+      model → tool calls
+        action tool (move, gather, say, offer_trade…) → parse → return Action
+        recall(query)  → search memory → tool_result back to the model → loop
+        nothing/invalid → nudge or is_error tool_result → loop
+      budget spent / refusal / transient error → Wait
+```
 
-Because everyone acts "at once", two actions can clash. The engine resolves proposals in **fixed phases**, so the outcome never depends on whose LLM call returned first:
+Concepts this demonstrates:
 
-| Phase | Actions | Conflict rule |
-|---|---|---|
-| 1. Self | `consume`, `rest`, `wait` | Only touch the agent's own state, so no conflicts |
-| 2. Gather | `gather` | If demand exceeds the supply at a location, units are handed out one at a time in a seeded random order. Agents who get nothing receive a rejection with "resource ran out" |
-| 3. Trade | `respond_trade`, then `offer_trade` | Responses refer only to offers made in **earlier** ticks. They are re-checked against current inventories and locations, and executed atomically. New offers become pending and are visible next tick |
-| 4. Talk | `say` | Requires both agents at the same location *before* movement. Delivered next tick |
-| 5. Move | `move` | Applied last, so the agent's other interactions this tick happen where it started |
+| Concept | Where |
+|---|---|
+| **Tool calling**: actions as strict JSON-schema tools; one call ends the turn | `agent_tools.py`, `llm_mind._tool_loop` |
+| **Agent loop**: an info tool (`recall`) feeds its result back before acting | `llm_mind._tool_loop`, `_recall` |
+| **Output validation**: schema (Pydantic) plus world rules (engine) | `agent_tools.parse_action_call`, `actions.validate` |
+| **Memory stream**: first-person events with rule-based importance | `memory.py` |
+| **Retrieval**: recency + importance + relevance (Generative Agents style) | `memory.retrieve` |
+| **Reflection**: each day's memories condensed into lasting insights | `LLMMind._reflect`, `prompts.reflection_prompt` |
+| **Planning**: a daily plan conditions every decision | `LLMMind._new_day`, `prompts.plan_prompt` |
+| **Orchestration**: simultaneous decisions, thread pool, shared call budget | `engine._decide_all`, `llm/budget.py` |
+| **Provider independence**: neutral message/tool types plus one adapter | `llm/types.py`, `llm/anthropic_client.py` |
 
-Each phase validates against the state *as it stands after the previous phases*. That is how an action that looked valid in the snapshot can still be rejected (FR-T3).
+Each decision is a *fresh, short conversation*. Continuity between ticks comes from memory, not from an ever-growing chat history. This keeps the context window small and cost per tick flat, and it makes the agent's knowledge explicit and inspectable (`GET /simulations/{id}/agents/{agent}/mind`).
 
-**Why phases instead of "first come, first served":** the result depends only on the proposals and the seed, never on timing. Runs are reproducible, and resolution can be tested with plain lists of proposals.
-
-## Planned modules (`src/civilization/`)
+## Modules (`src/civilization/`)
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `world.py` | Pydantic models for world state: `World`, `Location`, `AgentState`, `Inventory`, `Relationship` | nothing |
-| `actions.py` | Action schemas (a discriminated union of `Move`, `Say`, `OfferTrade` …), validation rules and appliers | `world` |
-| `events.py` | `Event` model and event log | `world` |
-| `observation.py` | `Observation`: the copied, read-only view an agent gets on its turn | `world`, `events` |
-| `engine.py` | Tick loop (decide/resolve), phased conflict resolution, observation building, world updates | `world`, `actions`, `events` |
-| `minds.py` | The `Mind` protocol (`decide(observation) -> ActionProposal`). Implementations: `ScriptedMind`, `LLMMind` | `actions`, `llm`, `memory` |
-| `memory/` *(M3+)* | Per-agent memory stream; later retrieval and reflection | `events` |
-| `llm/` | The `LLMClient` protocol, `AnthropicClient`, `FakeLLMClient`, usage tracking | nothing |
-| `config.py` *(M2)* | Settings read from the environment (model name, budgets, seed) | nothing |
-| `scenario.py` | The default town and residents | `world`, `minds` |
-| `cli.py` | Run a simulation and print the timeline | everything |
-| `persistence/` *(later)* | SQLite storage for snapshots and events | `world`, `events` |
-| `api/` *(later)* | FastAPI app | `engine`, `persistence` |
+| `world.py` | Pydantic state: locations, agents, needs, inventory, relationships, offers, rules, recipes | – |
+| `climate.py` | Daily weather conditions and their effects | – |
+| `actions.py` | 10 actions (discriminated union) with `validate` (pure) and `apply` (mutating), including social side effects | `world`, `climate` |
+| `events.py` | `Event` record and who perceives it | – |
+| `observation.py` | The read-only view a mind receives | `world`, `events` |
+| `engine.py` | Tick loop, phases, perception, weather, decay, expiry, regrowth | the above, `minds` (protocol only) |
+| `minds.py` | `Mind` protocol and the rule-based `ScriptedMind` baseline | `actions`, `observation` |
+| `memory.py` | Memory stream, importance, retrieval | `events` |
+| `prompts.py` | System, turn, reflection and plan prompts | `observation`, `memory` |
+| `agent_tools.py` | Tool schemas and tool-call → Action parsing | `actions`, `llm.types` |
+| `llm_mind.py` | The LLM agent loop | `llm`, `memory`, `prompts`, `agent_tools` |
+| `llm/` | `types.py` (neutral API), `anthropic_client.py` (only SDK import), `fake.py`, `budget.py` | – |
+| `scenario.py`, `town.py` | The 3-person demo town; the generated 10–20 person town | `world`, `minds` |
+| `metrics.py` | Emergence report: trades, pairs, gifts, messages, Gini, relationship extremes | `world`, `events` |
+| `persistence.py` | SQLite event log plus daily snapshots | `world`, `events` |
+| `factory.py`, `cli.py`, `api.py`, `config.py` | Entry points and settings | everything |
 
-Dependencies point **one way**: `world` ← `actions` ← `engine`, and `minds` never imports `engine`. A module is a single file until it outgrows one. The engine depends on the `Mind` *protocol*, not on any LLM code.
+Dependencies point one way. `engine` knows minds only through the `Mind` protocol, and only `llm/anthropic_client.py` imports the Anthropic SDK.
 
-## Key interfaces (sketch)
+## LLM settings
 
-```python
-class LLMClient(Protocol):
-    def complete(
-        self, system: str, messages: list[Message], tools: list[ToolSpec] | None
-    ) -> LLMResponse: ...
-
-
-class Mind(Protocol):
-    def decide(self, observation: Observation) -> ActionProposal: ...
-```
-
-- `LLMClient` keeps the provider replaceable (FR-L1). The Anthropic SDK is imported **only** in `llm/anthropic_client.py`.
-- `Mind` lets scripted agents and LLM agents live side by side. This is useful for testing and for cheap background characters.
-
-## Getting structured actions from the LLM
-
-The LLM must return an action that maps onto our Pydantic schemas. Options to evaluate in Milestone 2 (check the current Anthropic API docs first):
-
-1. **Tool use:** each action is a tool, and the model "calls" one. Its JSON input is validated by Pydantic.
-2. **Structured output / JSON mode:** a single response schema.
-3. **Plain JSON in text:** parse it ourselves. This is the most fragile option, but the most educational to start with.
-
-Whichever we choose, step 4 still validates the result. Schema compliance does not guarantee the action is legal in the world.
-
-## State and determinism
-
-- All randomness goes through one seeded `random.Random` owned by the engine.
-- With `FakeLLMClient`, a run is fully reproducible, which makes engine bugs debuggable.
-- State is in memory for now. SQLite arrives in Milestone 6 as an *event log plus periodic snapshots*, not an ORM-heavy schema.
-
-## Cost and scaling notes
-
-- Every LLM call is recorded with input/output tokens so cost per tick is visible.
-- Hard budgets (max ticks, max calls) stop runaway loops.
-- For 10–20 agents: run independent agent decisions concurrently (`asyncio`), use prompt caching for the stable persona and rules part of the prompt, and keep observations short.
+- Model `claude-opus-5-5`, effort `low` (per-tick decisions are small, and effort is the main cost lever). Both can be overridden with `CIV_MODEL` and `CIV_EFFORT`.
+- Tools use `strict: true`. `tool_choice` stays `auto`, because forcing a tool is rejected on current models, so the prompt asks for exactly one action tool and the loop nudges if none comes.
+- The system prompt is cached (`cache_control`). Everything that changes per tick, including the weather news, lives in the turn prompt.
+- Server-side refusal fallbacks are on by default (`CIV_FALLBACKS=0` turns them off). A refusal or a transient error makes the agent wait. Bad credentials stop the run.
+- `CIV_MAX_LLM_CALLS` is a hard cap per run, and token usage is reported at the end.
 
 ## Decisions log
 
@@ -122,8 +102,21 @@ Whichever we choose, step 4 still validates the result. Schema compliance does n
 |---|---|---|
 | 1 | No agent frameworks | Learning goal: understand the loop, prompts and parsing directly |
 | 2 | Engine is the only writer of state | Correctness, testability, safety against hallucinated actions |
-| 3 | Simultaneous turns: decide from one snapshot, resolve in fixed phases | More realistic, makes concurrent LLM calls natural, and stays deterministic thanks to phases plus a seed |
-| 6 | Barter-only economy | Simpler model. Value emerges from needs and scarcity |
-| 7 | One `say` per turn, delivered next tick | Keeps the tick model uniform. Conversations unfold across ticks |
-| 4 | `src/` layout, single package `civilization` | Standard and import-safe. Easy to split later |
-| 5 | Runtime deps added only when a milestone needs them | "Avoid unnecessary dependencies" |
+| 3 | Simultaneous turns: decide from one snapshot, resolve in fixed phases | Realistic, enables parallel LLM calls, stays deterministic |
+| 4 | `src/` layout, single package | Standard and import-safe |
+| 5 | Dependencies added only when needed | pydantic (M1), anthropic (M2), fastapi/uvicorn (M6) |
+| 6 | Barter-only economy | Value emerges from needs, recipes and scarcity |
+| 7 | One `say` per turn, delivered next tick | Uniform tick model; conversations unfold across ticks |
+| 8 | Actions as tools; the first valid action call ends the turn | Teaches tool calling; one action per tick by construction |
+| 9 | Memories live in the mind, relationships in the world | Memory is subjective; relationship scores are rule-driven and observable |
+| 10 | Keyword relevance instead of embeddings | No extra dependency; the scoring function is swappable |
+| 11 | Rule-based importance scores | Saves one LLM call per event; easy to inspect |
+| 12 | Weather has its own RNG | Weather doesn't change when agents act differently, so runs stay comparable |
+| 13 | Event log plus snapshots in SQLite (stdlib) | Simple, inspectable, no ORM |
+
+## Known limitations
+
+- LLM mind state (memories, plan) is not persisted, so a recorded run can be replayed and inspected but not resumed with the same minds.
+- Relevance is keyword-based, so synonyms aren't matched.
+- Nobody dies. At 0 satiety an agent is "starving" and loses energy faster.
+- The rule-based baseline rarely trades: food is only scarce on drought days, and scripted agents don't negotiate.

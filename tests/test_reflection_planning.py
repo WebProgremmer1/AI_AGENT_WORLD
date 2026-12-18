@@ -84,6 +84,7 @@ def test_plan_and_reflections_reach_the_turn_prompt(agent_factory):
     Simulation(world, {"ada": LLMMind(client)}).run(3)
     last_decision = [r for r in client.requests if r["tools"]][-1]["messages"][0].content
     assert "Your plan for today:\n- Gather food" in last_decision
+    assert ", insight] Bram is friendly" in last_decision
     plan_request = [r for r in client.requests if r["tools"] is None][-1]["messages"][0].content
     assert "Bram is friendly" in plan_request  # reflections inform the next plan
 
