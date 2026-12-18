@@ -54,7 +54,8 @@
 - **Concepts:** throughput vs cost, rate limits, emergent group behaviour.
 - **Done when:** 15+ agents run a full day within a set budget.
 - **Built:** generated towns (traits, goals, no storyline), daily weather (drought, bumper harvest, cold snap, storm), threaded decisions, emergence metrics. M7 was built before M6 because the API reuses the town generator.
-- **Open:** a real 15-agent LLM run to measure cost and behaviour, then tune resource scarcity.
+- **Emergence baseline:** `HeuristicMind` (rules shaped by personality traits) produces trade networks, repeat partnerships, gift or barter economies depending on the population, friendships and weather-driven scarcity. See `docs/emergence.md`.
+- **Open:** a real 15-agent LLM run to compare against the baseline and measure cost.
 
 ## M8: Visual town
 - React + TypeScript + Phaser.js frontend fed by the API's event stream.

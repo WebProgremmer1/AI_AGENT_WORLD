@@ -139,7 +139,11 @@ class Simulation:
     def _new_weather(self, tick: int) -> list[Event]:
         self.world.condition = roll_condition(self.weather_rng)
         news = CONDITIONS[self.world.condition].news
-        return [Event(tick=tick, agent_id="town", kind="status", detail=news)]
+        return [
+            Event(
+                tick=tick, agent_id="town", kind="status", action=self.world.condition, detail=news
+            )
+        ]
 
     def run(self, ticks: int) -> list[Event]:
         events: list[Event] = []

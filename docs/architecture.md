@@ -75,7 +75,8 @@ Each decision is a *fresh, short conversation*. Continuity between ticks comes f
 | `events.py` | `Event` record and who perceives it | – |
 | `observation.py` | The read-only view a mind receives | `world`, `events` |
 | `engine.py` | Tick loop, phases, perception, weather, decay, expiry, regrowth | the above, `minds` (protocol only) |
-| `minds.py` | `Mind` protocol and the rule-based `ScriptedMind` baseline | `actions`, `observation` |
+| `minds.py` | `Mind` protocol and the simple rule-based `ScriptedMind` (3-person demo town) | `actions`, `observation` |
+| `heuristic_mind.py` | Personality-driven social baseline for generated towns: remembers who holds what, barters, gifts, chats | `actions`, `observation` |
 | `memory.py` | Memory stream, importance, retrieval | `events` |
 | `prompts.py` | System, turn, reflection and plan prompts | `observation`, `memory` |
 | `agent_tools.py` | Tool schemas and tool-call → Action parsing | `actions`, `llm.types` |
@@ -119,4 +120,4 @@ Dependencies point one way. `engine` knows minds only through the `Mind` protoco
 - LLM mind state (memories, plan) is not persisted, so a recorded run can be replayed and inspected but not resumed with the same minds.
 - Relevance is keyword-based, so synonyms aren't matched.
 - Nobody dies. At 0 satiety an agent is "starving" and loses energy faster.
-- The rule-based baseline rarely trades: food is only scarce on drought days, and scripted agents don't negotiate.
+- The offline baseline (`HeuristicMind`) trades and gifts but doesn't negotiate. See `docs/emergence.md` for what it produces.

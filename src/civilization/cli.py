@@ -16,7 +16,7 @@ from civilization.engine import Simulation
 from civilization.events import Event
 from civilization.factory import build_simulation
 from civilization.llm.budget import CallBudget
-from civilization.metrics import compute_metrics, format_metrics
+from civilization.metrics import compute_metrics, daily_breakdown, format_daily, format_metrics
 from civilization.persistence import Recorder, RunStore
 from civilization.world import World
 
@@ -76,6 +76,9 @@ def run(
             out(line)
     for line in format_metrics(compute_metrics(sim.world, sim.events)):
         out(line)
+    if sim.world.tick >= sim.world.ticks_per_day:
+        for line in format_daily(daily_breakdown(sim.events, sim.world.ticks_per_day)):
+            out(line)
     if budget is not None:
         u = budget.usage
         out(

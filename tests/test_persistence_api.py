@@ -71,7 +71,7 @@ def test_api_create_step_and_inspect():
     assert client.get(f"/simulations/{sim['id']}/metrics").json()["ticks"] == 5
     agent = sim["agents"][0]
     assert client.get(f"/simulations/{sim['id']}/agents/{agent}/mind").json() == {
-        "type": "ScriptedMind"
+        "type": "HeuristicMind"
     }
     # the run was recorded
     [run] = client.get("/runs").json()

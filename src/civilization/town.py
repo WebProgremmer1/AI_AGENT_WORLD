@@ -13,7 +13,8 @@ the simulation.
 
 import random
 
-from civilization.minds import Mind, ScriptedMind
+from civilization.heuristic_mind import HeuristicMind
+from civilization.minds import Mind
 from civilization.world import AgentState, Location, ResourceNode, World
 
 NAMES = [
@@ -87,7 +88,10 @@ def generate_town(n_agents: int = 12, seed: int = 0, climate: bool = True) -> Wo
 
 
 def scripted_minds(world: World, seed: int = 0) -> dict[str, Mind]:
-    """Rule-based minds for the generated town, each with a random workplace."""
+    """Rule-based social minds for the generated town, each with a random workplace."""
     rng = random.Random(f"minds-{seed}")
     places = sorted(p for spots in WORKPLACES.values() for p in spots)
-    return {aid: ScriptedMind(work_location=rng.choice(places)) for aid in sorted(world.agents)}
+    return {
+        aid: HeuristicMind(work_location=rng.choice(places), seed=rng.randrange(2**32))
+        for aid in sorted(world.agents)
+    }
