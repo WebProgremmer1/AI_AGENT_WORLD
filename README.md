@@ -12,6 +12,14 @@ cp .env.example .env   # add your ANTHROPIC_API_KEY
 
 ## Running
 
+The 2D village (CIVILIZATION_SPEC.md, milestone 1):
+
+```bash
+uv run civilization village          # then open http://127.0.0.1:8000
+```
+
+The older text-based engine:
+
 ```bash
 uv run civilization run --ticks 48 --hide-waits                 # 3 scripted agents
 uv run civilization run --agents 15 --ticks 96 --hide-waits     # 15 scripted agents, weather

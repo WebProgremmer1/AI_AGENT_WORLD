@@ -118,6 +118,13 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8000)
 
+    village_parser = commands.add_parser("village", help="open the 2D village (spec milestone 1)")
+    village_parser.add_argument("--host", default="127.0.0.1")
+    village_parser.add_argument("--port", type=int, default=8000)
+    village_parser.add_argument(
+        "--ticks", type=int, help="run this many ticks in the terminal instead of serving the page"
+    )
+
     args = parser.parse_args(argv)
     load_dotenv()
 
@@ -152,4 +159,26 @@ def main(argv: list[str] | None = None) -> int:
 
         store = RunStore(args.db) if args.db else None
         uvicorn.run(create_app(store), host=args.host, port=args.port)
+    elif args.command == "village":
+        run_village(args.host, args.port, args.ticks)
     return 0
+
+
+def run_village(host: str, port: int, ticks: int | None) -> None:
+    from civilization.village.engine import default_engine
+
+    if ticks is not None:
+        engine = default_engine()
+        per_day = engine.village.rules.ticks_per_day
+        for event in engine.run(ticks):
+            mark = "" if event.success else "  [failed]"
+            print(f"day {event.tick // per_day} t{event.tick % per_day:02d}  {event.message}{mark}")
+        for c in engine.village.citizens.values():
+            print(f"{c.name}: {c.inventory}, hunger {c.needs.hunger}, energy {c.needs.energy}")
+        return
+    import uvicorn
+
+    from civilization.village.api import create_village_app
+
+    print(f"Village running at http://{host}:{port}")
+    uvicorn.run(create_village_app(), host=host, port=port)

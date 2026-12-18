@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Village observer</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="layout">
+    <section class="stage" aria-label="Village">
+      <header class="clock">
+        <div class="time">
+          <h1 id="day">Day 0</h1>
+          <p id="time-of-day">Dawn, tick 0 of 40</p>
+        </div>
+        <p class="facts"><span id="population">3 citizens</span>, <span id="event">no active event</span>, <span id="woodlot">forest: 30 wood</span></p>
+        <div class="controls" role="group" aria-label="Simulation controls">
+          <button id="play" type="button">Play</button>
+          <button id="step" type="button">Step one tick</button>
+          <label class="speed">Speed
+            <select id="speed">
+              <option value="1">1 tick/s</option>
+              <option value="2">2 ticks/s</option>
+              <option value="4" selected>4 ticks/s</option>
+              <option value="8">8 ticks/s</option>
+              <option value="16">16 ticks/s</option>
+            </select>
+          </label>
+          <button id="reset" type="button" class="quiet">Start over</button>
+        </div>
+      </header>
+      <div class="map-frame">
+        <canvas id="map" width="672" height="480" aria-label="Top-down village map. Click a citizen to inspect them."></canvas>
+      </div>
+      <p id="error" class="error" role="alert" hidden></p>
+      <section class="experiments" aria-labelledby="exp-title">
+        <h2 id="exp-title">Experiments</h2>
+        <p>Droughts, harvests and wood shortages arrive in Milestone 3. You will be able to set the severity and duration here and watch how citizens respond.</p>
+        <div class="exp-row">
+          <select disabled><option>Drought</option></select>
+          <button type="button" disabled>Apply event</button>
+        </div>
+      </section>
+    </section>
+
+    <aside class="side">
+      <section aria-labelledby="citizens-title">
+        <h2 id="citizens-title">Citizens</h2>
+        <ul id="citizens" class="citizens"></ul>
+      </section>
+      <section aria-labelledby="inspector-title" class="inspector">
+        <h2 id="inspector-title">Inspector</h2>
+        <div id="inspector"><p class="hint">Click a citizen on the map or in the list to see what they have, need and want.</p></div>
+      </section>
+      <section aria-labelledby="feed-title" class="feed-wrap">
+        <h2 id="feed-title">Activity</h2>
+        <ol id="feed" class="feed" aria-live="polite"></ol>
+      </section>
+    </aside>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
