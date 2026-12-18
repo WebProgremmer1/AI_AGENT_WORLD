@@ -11,17 +11,18 @@ One tick has three parts:
 import random
 
 from civilization import actions
-from civilization.actions import ACTION_TYPES, Action, Consume, Gather, Move, Rest, Wait
+from civilization.actions import ACTION_TYPES, Action, Consume, Gather, Move, Rest, Say, Wait
 from civilization.events import Event
 from civilization.minds import Mind
 from civilization.observation import Observation
 from civilization.world import World, clamp_need
 
 # Order matters: agents act where they started the tick, so movement is last.
-# Trade and talk phases slot in before "move" in later milestones.
+# The trade phase slots in before "talk" in M4.
 PHASES: list[tuple[str, tuple[type, ...]]] = [
     ("self", (Consume, Rest, Wait)),
     ("gather", (Gather,)),
+    ("talk", (Say,)),
     ("move", (Move,)),
 ]
 
@@ -55,7 +56,9 @@ class Simulation:
             ),
             town_map=self.world.town_map(),
             rules=self.world.rules.model_copy(deep=True),
-            recent_events=[e for e in self._last_tick_events if e.agent_id == agent_id],
+            recent_events=[
+                e for e in self._last_tick_events if e.perceived_by(agent_id, agent.location)
+            ],
         )
 
     def step(self) -> list[Event]:
@@ -97,6 +100,7 @@ class Simulation:
     def _resolve(self, agent_id: str, action: Action, tick: int) -> Event:
         agent = self.world.agents[agent_id]
         label = actions.describe(action)
+        target = actions.target_of(action)
         reason = actions.validate(action, agent, self.world)
         if reason is not None:
             return Event(
@@ -107,6 +111,8 @@ class Simulation:
                 success=False,
                 detail=reason,
                 thought=action.thought,
+                location=agent.location,
+                target=target,
             )
         detail = actions.apply(action, agent, self.world)
         return Event(
@@ -116,6 +122,8 @@ class Simulation:
             action=label,
             detail=detail,
             thought=action.thought,
+            location=agent.location,  # after a move this is the destination
+            target=target,
         )
 
     def _update_world(self, tick: int) -> list[Event]:
@@ -127,10 +135,23 @@ class Simulation:
             needs.satiety = clamp_need(needs.satiety - rules.satiety_decay)
             needs.energy = clamp_need(needs.energy - rules.energy_decay)
             # Report only the moment a need hits zero, not every tick after.
+            where = self.world.agents[aid].location
             if was_fed and needs.satiety == 0:
-                events.append(Event(tick=tick, agent_id=aid, kind="status", detail="is starving"))
+                events.append(
+                    Event(
+                        tick=tick, agent_id=aid, kind="status", detail="is starving", location=where
+                    )
+                )
             if was_rested and needs.energy == 0:
-                events.append(Event(tick=tick, agent_id=aid, kind="status", detail="is exhausted"))
+                events.append(
+                    Event(
+                        tick=tick,
+                        agent_id=aid,
+                        kind="status",
+                        detail="is exhausted",
+                        location=where,
+                    )
+                )
         for name in sorted(self.world.locations):
             for node in self.world.locations[name].resources.values():
                 node.amount = min(node.max_amount, node.amount + node.regen_per_tick)

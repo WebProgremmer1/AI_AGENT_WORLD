@@ -23,6 +23,7 @@ from civilization.llm.types import (
     Usage,
     UserMessage,
 )
+from civilization.memory import MemoryStream, memories_from_events
 from civilization.observation import Observation
 from civilization.prompts import system_prompt, turn_prompt
 
@@ -48,6 +49,7 @@ class LLMMind:
         max_steps: int = 3,
         max_tokens: int = 4096,
         keep_traces: int = 50,
+        memory_window: int = 12,
     ) -> None:
         self.client = client
         self.budget = budget
@@ -55,10 +57,16 @@ class LLMMind:
         self.max_tokens = max_tokens
         self.keep_traces = keep_traces
         self.traces: list[TurnTrace] = []
+        self.memory = MemoryStream()
+        self.memory_window = memory_window
 
     def decide(self, observation: Observation) -> Action:
+        me = observation.me.id
+        earlier = self.memory.recent(self.memory_window)
+        for entry in memories_from_events(observation.recent_events, me):
+            self.memory.add(entry)
         system = system_prompt(observation.me, observation.rules, observation.town_map)
-        prompt = turn_prompt(observation)
+        prompt = turn_prompt(observation, earlier)
         trace = TurnTrace(tick=observation.tick, prompt=prompt)
         action = self._tool_loop(system, prompt, trace)
         trace.action = action.kind

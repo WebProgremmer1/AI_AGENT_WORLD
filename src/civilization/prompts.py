@@ -4,6 +4,7 @@ The system prompt holds what never changes for an agent (identity, rules,
 map), so it can be cached. The turn prompt holds what changes every tick.
 """
 
+from civilization.memory import MemoryEntry, describe_event
 from civilization.observation import Observation
 from civilization.world import AgentState, Rules
 
@@ -28,10 +29,12 @@ Town roads:
 {roads}
 
 Each turn, decide what to do and act by calling exactly ONE action tool. \
-Stay in character and pursue your goals while keeping yourself alive."""
+You can talk to people at your location with the say tool; others may \
+help you, trade with you, or compete with you. Stay in character and pursue \
+your goals while keeping yourself alive."""
 
 
-def turn_prompt(observation: Observation) -> str:
+def turn_prompt(observation: Observation, memories: list[MemoryEntry] | None = None) -> str:
     me = observation.me
     inventory = ", ".join(f"{n} {item}" for item, n in sorted(me.inventory.items())) or "nothing"
     resources = (
@@ -47,10 +50,15 @@ def turn_prompt(observation: Observation) -> str:
         f"Resources here: {resources}.",
         f"Also here: {others}.",
     ]
+    if memories:
+        lines.append("Things you remember (oldest first):")
+        lines += [f"- [tick {m.tick}] {m.text}" for m in memories]
     if observation.recent_events:
-        lines.append("Last tick:")
+        lines.append("What happened last tick:")
         for event in observation.recent_events:
-            outcome = event.detail if event.success else f"REJECTED - {event.detail}"
-            lines.append(f"- {event.agent_id} {event.action or ''}: {outcome}".rstrip())
+            text = describe_event(event, me.id)
+            if event.agent_id == me.id and not event.success:
+                text = f"REJECTED - {text}"
+            lines.append(f"- {text}")
     lines.append("What do you do?")
     return "\n".join(lines)

@@ -20,4 +20,6 @@ class Observation(BaseModel):
     others_here: list[str]
     town_map: dict[str, list[str]]
     rules: Rules
-    recent_events: list[Event]  # this agent's own events from the previous tick
+    # Last tick's events this agent noticed: its own, those aimed at it, and
+    # anything that happened where it now stands.
+    recent_events: list[Event]

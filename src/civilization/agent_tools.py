@@ -61,6 +61,17 @@ ACTION_TOOLS: list[ToolSpec] = [
         description="Do nothing this turn.",
         parameters=_schema(),
     ),
+    ToolSpec(
+        name="say",
+        description=(
+            "Say something to one person at your location. They hear it next tick. "
+            "Use it to ask, offer, agree, warn or just chat (max 280 characters)."
+        ),
+        parameters=_schema(
+            to=_string("The id of a person at your location."),
+            message=_string("What you say."),
+        ),
+    ),
 ]
 
 ACTION_TOOL_NAMES = {tool.name for tool in ACTION_TOOLS}

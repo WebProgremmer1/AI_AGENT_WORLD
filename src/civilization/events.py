@@ -13,3 +13,9 @@ class Event(BaseModel):
     success: bool = True
     detail: str = ""  # outcome, or the rejection reason
     thought: str = ""  # the mind's stated reasoning, if any
+    location: str = ""  # where it happened (for a move: where the agent arrived)
+    target: str = ""  # the other agent involved, if any
+
+    def perceived_by(self, agent_id: str, location: str) -> bool:
+        """Did an agent standing at `location` notice this event?"""
+        return agent_id in (self.agent_id, self.target) or self.location == location

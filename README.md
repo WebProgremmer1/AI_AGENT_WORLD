@@ -17,3 +17,13 @@ uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 ```
+
+## Troubleshooting
+
+`ModuleNotFoundError: No module named 'civilization'` when running the CLI on macOS:
+the virtual environment's files got the "hidden" flag, and Python 3.13 skips hidden
+`.pth` files (which is how the editable install finds `src/`). Clear the flag:
+
+```bash
+chflags -R nohidden .venv
+```

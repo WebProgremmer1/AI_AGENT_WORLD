@@ -39,10 +39,27 @@ class Wait(ActionBase):
     kind: Literal["wait"] = "wait"
 
 
+class Say(ActionBase):
+    kind: Literal["say"] = "say"
+    to: str  # an agent id
+    message: str
+
+
+MAX_MESSAGE_LENGTH = 280
+
+
 # A "discriminated union": the `kind` field tells Pydantic which model to build.
 # In M2 this lets us parse untrusted LLM JSON straight into a typed action.
-Action = Annotated[Move | Gather | Consume | Rest | Wait, Field(discriminator="kind")]
-ACTION_TYPES = (Move, Gather, Consume, Rest, Wait)
+Action = Annotated[Move | Gather | Consume | Rest | Wait | Say, Field(discriminator="kind")]
+ACTION_TYPES = (Move, Gather, Consume, Rest, Wait, Say)
+
+
+def target_of(action: Action) -> str:
+    """The other agent an action is aimed at, or '' if none."""
+    match action:
+        case Say(to=to):
+            return to
+    return ""
 
 
 def describe(action: Action) -> str:
@@ -58,6 +75,8 @@ def describe(action: Action) -> str:
             return "rest"
         case Wait():
             return "wait"
+        case Say(to=to):
+            return f"say to {to}"
 
 
 def validate(action: Action, agent: AgentState, world: World) -> str | None:
@@ -80,6 +99,17 @@ def validate(action: Action, agent: AgentState, world: World) -> str | None:
                 return f"has no {item}"
             if item not in world.rules.nutrition:
                 return f"{item} is not edible"
+        case Say(to=to, message=message):
+            if to == agent.id:
+                return "cannot talk to yourself"
+            if to not in world.agents:
+                return f"there is nobody called {to!r}"
+            if world.agents[to].location != agent.location:
+                return f"{to} is not here"
+            if not message.strip():
+                return "said nothing"
+            if len(message) > MAX_MESSAGE_LENGTH:
+                return f"message longer than {MAX_MESSAGE_LENGTH} characters"
         case Rest() | Wait():
             pass
     return None
@@ -107,3 +137,5 @@ def apply(action: Action, agent: AgentState, world: World) -> str:
             return f"energy +{rules.rest_energy_gain}"
         case Wait():
             return "idle"
+        case Say(message=message):
+            return f'"{message.strip()}"'
