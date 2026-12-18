@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from civilization!")
+"""AI Virtual Civilization: a town of autonomous agents."""

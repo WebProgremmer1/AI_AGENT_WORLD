@@ -1,0 +1,104 @@
+"""Actions are data: minds propose them, the engine validates and applies them.
+
+`validate` answers "is this legal right now?" and never changes anything.
+`apply` changes state and must only be called after `validate` returned None.
+"""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from civilization.world import AgentState, World, clamp_need
+
+
+class Move(BaseModel):
+    kind: Literal["move"] = "move"
+    to: str
+
+
+class Gather(BaseModel):
+    kind: Literal["gather"] = "gather"
+    item: str
+
+
+class Consume(BaseModel):
+    kind: Literal["consume"] = "consume"
+    item: str
+
+
+class Rest(BaseModel):
+    kind: Literal["rest"] = "rest"
+
+
+class Wait(BaseModel):
+    kind: Literal["wait"] = "wait"
+
+
+# A "discriminated union": the `kind` field tells Pydantic which model to build.
+# In M2 this lets us parse untrusted LLM JSON straight into a typed action.
+Action = Annotated[Move | Gather | Consume | Rest | Wait, Field(discriminator="kind")]
+ACTION_TYPES = (Move, Gather, Consume, Rest, Wait)
+
+
+def describe(action: Action) -> str:
+    """Short human-readable label, e.g. 'move to farm'."""
+    match action:
+        case Move(to=to):
+            return f"move to {to}"
+        case Gather(item=item):
+            return f"gather {item}"
+        case Consume(item=item):
+            return f"consume {item}"
+        case Rest():
+            return "rest"
+        case Wait():
+            return "wait"
+
+
+def validate(action: Action, agent: AgentState, world: World) -> str | None:
+    """Return the reason the action is illegal, or None if it is legal now."""
+    here = world.locations[agent.location]
+    match action:
+        case Move(to=to):
+            if to not in here.neighbors:
+                return f"{to!r} is not adjacent to {agent.location!r}"
+            if agent.needs.energy < world.rules.move_energy_cost:
+                return "too exhausted to move"
+        case Gather(item=item):
+            node = here.resources.get(item)
+            if node is None:
+                return f"there is no {item} at {agent.location}"
+            if node.amount <= 0:
+                return f"no {item} left at {agent.location}"
+        case Consume(item=item):
+            if agent.count(item) <= 0:
+                return f"has no {item}"
+            if item not in world.rules.nutrition:
+                return f"{item} is not edible"
+        case Rest() | Wait():
+            pass
+    return None
+
+
+def apply(action: Action, agent: AgentState, world: World) -> str:
+    """Change the world. Returns a short description of what happened."""
+    rules = world.rules
+    match action:
+        case Move(to=to):
+            agent.location = to
+            agent.needs.energy = clamp_need(agent.needs.energy - rules.move_energy_cost)
+            return f"arrived at {to}"
+        case Gather(item=item):
+            world.locations[agent.location].resources[item].amount -= 1
+            agent.add_item(item)
+            return f"now holds {agent.count(item)} {item}"
+        case Consume(item=item):
+            agent.remove_item(item)
+            gain = rules.nutrition[item]
+            agent.needs.satiety = clamp_need(agent.needs.satiety + gain)
+            return f"satiety +{gain}"
+        case Rest():
+            agent.needs.energy = clamp_need(agent.needs.energy + rules.rest_energy_gain)
+            return f"energy +{rules.rest_energy_gain}"
+        case Wait():
+            return "idle"

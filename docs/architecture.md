@@ -62,19 +62,21 @@ Each phase validates against the state *as it stands after the previous phases*.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `world/` | Pydantic models for world state: `World`, `Location`, `AgentState`, `Inventory`, `Relationship` | nothing |
-| `actions/` | Action schemas (a discriminated union of `Move`, `Say`, `OfferTrade` …), validation rules and appliers | `world` |
+| `world.py` | Pydantic models for world state: `World`, `Location`, `AgentState`, `Inventory`, `Relationship` | nothing |
+| `actions.py` | Action schemas (a discriminated union of `Move`, `Say`, `OfferTrade` …), validation rules and appliers | `world` |
 | `events.py` | `Event` model and event log | `world` |
-| `engine/` | Tick loop (decide/resolve), phased conflict resolution, observation building, world updates | `world`, `actions`, `events` |
-| `minds/` | The `Mind` protocol (`decide(observation) -> ActionProposal`). Implementations: `ScriptedMind`, `LLMMind` | `actions`, `llm`, `memory` |
-| `memory/` | Per-agent memory stream; later retrieval and reflection | `events` |
+| `observation.py` | `Observation`: the copied, read-only view an agent gets on its turn | `world`, `events` |
+| `engine.py` | Tick loop (decide/resolve), phased conflict resolution, observation building, world updates | `world`, `actions`, `events` |
+| `minds.py` | The `Mind` protocol (`decide(observation) -> ActionProposal`). Implementations: `ScriptedMind`, `LLMMind` | `actions`, `llm`, `memory` |
+| `memory/` *(M3+)* | Per-agent memory stream; later retrieval and reflection | `events` |
 | `llm/` | The `LLMClient` protocol, `AnthropicClient`, `FakeLLMClient`, usage tracking | nothing |
-| `config.py` | Settings read from the environment (model name, budgets, seed) | nothing |
+| `config.py` *(M2)* | Settings read from the environment (model name, budgets, seed) | nothing |
+| `scenario.py` | The default town and residents | `world`, `minds` |
 | `cli.py` | Run a simulation and print the timeline | everything |
 | `persistence/` *(later)* | SQLite storage for snapshots and events | `world`, `events` |
 | `api/` *(later)* | FastAPI app | `engine`, `persistence` |
 
-Dependencies point **one way**: `world` ← `actions` ← `engine`, and `minds` never imports `engine`. The engine depends on the `Mind` *protocol*, not on any LLM code.
+Dependencies point **one way**: `world` ← `actions` ← `engine`, and `minds` never imports `engine`. A module is a single file until it outgrows one. The engine depends on the `Mind` *protocol*, not on any LLM code.
 
 ## Key interfaces (sketch)
 

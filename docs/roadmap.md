@@ -6,13 +6,14 @@
 - uv project (`src/civilization`), git, Ruff, Pytest, `.env.example`, docs drafts.
 - **Done when:** `uv run pytest` and `uv run ruff check .` pass.
 
-## M1: World and deterministic engine (no LLM)
+## M1: World and deterministic engine (no LLM) ✅
 - Pydantic world models: locations, agents, inventory, needs.
 - Actions `move`, `gather`, `consume`, `rest`, `wait`, with validation and appliers.
 - Simultaneous tick loop: all agents decide from one snapshot, then the engine resolves actions in fixed phases (seeded tie-breaking). Need decay, resource regeneration, event log.
 - `ScriptedMind` agents and a CLI that prints a timeline.
 - **Concepts:** simulation vs reasoning separation, actions as data, validation as a trust boundary, simultaneous-move conflict resolution.
 - **Done when:** 3 scripted agents run 50 ticks reproducibly, with tests for every action rule and every conflict case (for example contested gathers).
+- **Known limits:** scripted agents hoard without limit (no carrying capacity), nobody dies at 0 needs, and water and wood have no use until trading arrives.
 
 ## M2: One LLM-driven agent
 - `LLMClient` protocol, `AnthropicClient`, `FakeLLMClient`, token/usage logging.

@@ -7,10 +7,12 @@ authors = [
     { name = "WebProgremmer1", email = "106685463+WebProgremmer1@users.noreply.github.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.4",
+]
 
 [project.scripts]
-civilization = "civilization:main"
+civilization = "civilization.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

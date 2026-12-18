@@ -1,0 +1,128 @@
+"""The simulation engine: the only code that changes world state.
+
+One tick has three parts:
+  1. Decide:  every agent observes the SAME pre-tick world and proposes an action.
+  2. Resolve: proposals are validated and applied in fixed phases. Within a
+              phase the order is shuffled with a seeded RNG, so clashes (two
+              agents taking the last food) are settled fairly and reproducibly.
+  3. Update:  needs decay and resources regrow.
+"""
+
+import random
+
+from civilization import actions
+from civilization.actions import ACTION_TYPES, Action, Consume, Gather, Move, Rest, Wait
+from civilization.events import Event
+from civilization.minds import Mind
+from civilization.observation import Observation
+from civilization.world import World, clamp_need
+
+# Order matters: agents act where they started the tick, so movement is last.
+# Trade and talk phases slot in before "move" in later milestones.
+PHASES: list[tuple[str, tuple[type, ...]]] = [
+    ("self", (Consume, Rest, Wait)),
+    ("gather", (Gather,)),
+    ("move", (Move,)),
+]
+
+
+class Simulation:
+    def __init__(self, world: World, minds: dict[str, Mind], seed: int = 0) -> None:
+        missing = sorted(set(world.agents) - set(minds))
+        if missing:
+            raise ValueError(f"no mind for agents: {missing}")
+        self.world = world
+        self.minds = minds
+        self.rng = random.Random(seed)
+        self.events: list[Event] = []
+        self._last_tick_events: list[Event] = []
+
+    def observe(self, agent_id: str) -> Observation:
+        """Build a read-only view for one agent. Everything is copied."""
+        agent = self.world.agents[agent_id]
+        here = self.world.locations[agent.location]
+        return Observation(
+            tick=self.world.tick,
+            day=self.world.day,
+            me=agent.model_copy(deep=True),
+            location=agent.location,
+            neighbors=sorted(here.neighbors),
+            resources_here={item: node.amount for item, node in here.resources.items()},
+            others_here=sorted(
+                other.id
+                for other in self.world.agents.values()
+                if other.location == agent.location and other.id != agent_id
+            ),
+            town_map=self.world.town_map(),
+            recent_events=[e for e in self._last_tick_events if e.agent_id == agent_id],
+        )
+
+    def step(self) -> list[Event]:
+        tick = self.world.tick
+        agent_ids = sorted(self.world.agents)
+
+        # 1. Decide. All observations are built before any state changes,
+        #    so no agent can see another agent's action from this tick.
+        observations = {aid: self.observe(aid) for aid in agent_ids}
+        proposals: dict[str, Action] = {}
+        for aid in agent_ids:
+            action = self.minds[aid].decide(observations[aid])
+            if not isinstance(action, ACTION_TYPES):
+                raise TypeError(f"mind for {aid!r} returned {action!r}, not an Action")
+            proposals[aid] = action
+
+        # 2. Resolve in phases.
+        events: list[Event] = []
+        for _phase_name, kinds in PHASES:
+            batch = [aid for aid in agent_ids if isinstance(proposals[aid], kinds)]
+            self.rng.shuffle(batch)
+            for aid in batch:
+                events.append(self._resolve(aid, proposals[aid], tick))
+
+        # 3. Update the world.
+        events.extend(self._update_world(tick))
+
+        self.world.tick += 1
+        self.events.extend(events)
+        self._last_tick_events = events
+        return events
+
+    def run(self, ticks: int) -> list[Event]:
+        events: list[Event] = []
+        for _ in range(ticks):
+            events.extend(self.step())
+        return events
+
+    def _resolve(self, agent_id: str, action: Action, tick: int) -> Event:
+        agent = self.world.agents[agent_id]
+        label = actions.describe(action)
+        reason = actions.validate(action, agent, self.world)
+        if reason is not None:
+            return Event(
+                tick=tick,
+                agent_id=agent_id,
+                kind="action",
+                action=label,
+                success=False,
+                detail=reason,
+            )
+        detail = actions.apply(action, agent, self.world)
+        return Event(tick=tick, agent_id=agent_id, kind="action", action=label, detail=detail)
+
+    def _update_world(self, tick: int) -> list[Event]:
+        rules = self.world.rules
+        events: list[Event] = []
+        for aid in sorted(self.world.agents):
+            needs = self.world.agents[aid].needs
+            was_fed, was_rested = needs.satiety > 0, needs.energy > 0
+            needs.satiety = clamp_need(needs.satiety - rules.satiety_decay)
+            needs.energy = clamp_need(needs.energy - rules.energy_decay)
+            # Report only the moment a need hits zero, not every tick after.
+            if was_fed and needs.satiety == 0:
+                events.append(Event(tick=tick, agent_id=aid, kind="status", detail="is starving"))
+            if was_rested and needs.energy == 0:
+                events.append(Event(tick=tick, agent_id=aid, kind="status", detail="is exhausted"))
+        for name in sorted(self.world.locations):
+            for node in self.world.locations[name].resources.values():
+                node.amount = min(node.max_amount, node.amount + node.regen_per_tick)
+        return events
