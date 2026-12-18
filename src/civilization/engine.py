@@ -54,6 +54,7 @@ class Simulation:
                 if other.location == agent.location and other.id != agent_id
             ),
             town_map=self.world.town_map(),
+            rules=self.world.rules.model_copy(deep=True),
             recent_events=[e for e in self._last_tick_events if e.agent_id == agent_id],
         )
 
@@ -105,9 +106,17 @@ class Simulation:
                 action=label,
                 success=False,
                 detail=reason,
+                thought=action.thought,
             )
         detail = actions.apply(action, agent, self.world)
-        return Event(tick=tick, agent_id=agent_id, kind="action", action=label, detail=detail)
+        return Event(
+            tick=tick,
+            agent_id=agent_id,
+            kind="action",
+            action=label,
+            detail=detail,
+            thought=action.thought,
+        )
 
     def _update_world(self, tick: int) -> list[Event]:
         rules = self.world.rules

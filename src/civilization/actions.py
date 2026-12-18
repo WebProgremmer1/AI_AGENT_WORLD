@@ -11,26 +11,31 @@ from pydantic import BaseModel, Field
 from civilization.world import AgentState, World, clamp_need
 
 
-class Move(BaseModel):
+class ActionBase(BaseModel):
+    # Optional one-line reasoning from the mind; logged, never interpreted.
+    thought: str = ""
+
+
+class Move(ActionBase):
     kind: Literal["move"] = "move"
     to: str
 
 
-class Gather(BaseModel):
+class Gather(ActionBase):
     kind: Literal["gather"] = "gather"
     item: str
 
 
-class Consume(BaseModel):
+class Consume(ActionBase):
     kind: Literal["consume"] = "consume"
     item: str
 
 
-class Rest(BaseModel):
+class Rest(ActionBase):
     kind: Literal["rest"] = "rest"
 
 
-class Wait(BaseModel):
+class Wait(ActionBase):
     kind: Literal["wait"] = "wait"
 
 

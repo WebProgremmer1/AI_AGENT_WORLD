@@ -1,24 +1,32 @@
 """Command line: run the default town and print a timeline.
 
 uv run civilization run --ticks 50 --seed 1
+uv run civilization run --mind llm --ticks 10 --show-thoughts
 """
 
 import argparse
 from collections.abc import Callable
 
+from civilization.config import load_dotenv, load_settings
 from civilization.engine import Simulation
 from civilization.events import Event
+from civilization.llm.budget import CallBudget
+from civilization.minds import Mind
 from civilization.scenario import default_minds, default_world
 from civilization.world import World
 
 
-def format_event(event: Event) -> str:
+def format_event(event: Event, show_thoughts: bool = False) -> str:
     prefix = f"t{event.tick:03d}  {event.agent_id:<6}"
     if event.kind == "status":
         return f"{prefix} !! {event.detail}"
     if event.success:
-        return f"{prefix} ok {event.action:<16} {event.detail}"
-    return f"{prefix} NO {event.action:<16} rejected: {event.detail}"
+        line = f"{prefix} ok {event.action:<16} {event.detail}"
+    else:
+        line = f"{prefix} NO {event.action:<16} rejected: {event.detail}"
+    if show_thoughts and event.thought:
+        line += f'\n{"":13}"{event.thought}"'
+    return line
 
 
 def format_summary(world: World) -> list[str]:
@@ -33,19 +41,50 @@ def format_summary(world: World) -> list[str]:
     return lines
 
 
-def run(ticks: int, seed: int, hide_waits: bool, out: Callable[[str], None] = print) -> None:
-    sim = Simulation(default_world(), default_minds(), seed=seed)
+def build_simulation(mind_kind: str, seed: int) -> tuple[Simulation, CallBudget | None]:
+    world = default_world()
+    if mind_kind == "scripted":
+        return Simulation(world, default_minds(), seed=seed), None
+    from civilization.llm.anthropic_client import AnthropicClient
+    from civilization.llm_mind import LLMMind
+
+    settings = load_settings()
+    client = AnthropicClient(
+        model=settings.model, effort=settings.effort, use_fallbacks=settings.use_fallbacks
+    )
+    budget = CallBudget(settings.max_llm_calls)
+    minds: dict[str, Mind] = {aid: LLMMind(client, budget) for aid in world.agents}
+    return Simulation(world, minds, seed=seed), budget
+
+
+def run(
+    sim: Simulation,
+    ticks: int,
+    hide_waits: bool = False,
+    show_thoughts: bool = False,
+    budget: CallBudget | None = None,
+    out: Callable[[str], None] = print,
+) -> None:
     for _ in range(ticks):
+        if budget is not None and budget.exhausted:
+            out(f"(stopping: LLM call budget of {budget.max_calls} used up)")
+            break
         for event in sim.step():
             if hide_waits and event.action == "wait":
                 continue
-            out(format_event(event))
+            out(format_event(event, show_thoughts))
         if sim.world.tick % sim.world.ticks_per_day == 0:
             for line in format_summary(sim.world):
                 out(line)
     if sim.world.tick % sim.world.ticks_per_day != 0:
         for line in format_summary(sim.world):
             out(line)
+    if budget is not None:
+        u = budget.usage
+        out(
+            f"LLM calls: {budget.calls}  tokens in/out: {u.input_tokens}/{u.output_tokens}  "
+            f"cache read/write: {u.cache_read_tokens}/{u.cache_write_tokens}"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,9 +93,13 @@ def main(argv: list[str] | None = None) -> int:
     run_parser = commands.add_parser("run", help="run the default town")
     run_parser.add_argument("--ticks", type=int, default=50)
     run_parser.add_argument("--seed", type=int, default=1)
+    run_parser.add_argument("--mind", choices=["scripted", "llm"], default="scripted")
     run_parser.add_argument("--hide-waits", action="store_true", help="omit 'wait' events")
+    run_parser.add_argument("--show-thoughts", action="store_true", help="print agent reasoning")
     args = parser.parse_args(argv)
 
     if args.command == "run":
-        run(ticks=args.ticks, seed=args.seed, hide_waits=args.hide_waits)
+        load_dotenv()
+        sim, budget = build_simulation(args.mind, args.seed)
+        run(sim, args.ticks, args.hide_waits, args.show_thoughts, budget)
     return 0

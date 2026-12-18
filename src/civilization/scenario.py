@@ -32,9 +32,29 @@ def default_world() -> World:
         ),
     ]
     agents = [
-        AgentState(id="ada", name="Ada", location="house", inventory={"food": 2}),
-        AgentState(id="bram", name="Bram", location="market"),
-        AgentState(id="cleo", name="Cleo", location="well", inventory={"water": 1}),
+        AgentState(
+            id="ada",
+            name="Ada",
+            location="house",
+            inventory={"food": 2},
+            personality="practical, hard-working, a little stubborn",
+            goal="become the most reliable food supplier in town",
+        ),
+        AgentState(
+            id="bram",
+            name="Bram",
+            location="market",
+            personality="sociable, curious, impulsive",
+            goal="know everyone and be well liked",
+        ),
+        AgentState(
+            id="cleo",
+            name="Cleo",
+            location="well",
+            inventory={"water": 1},
+            personality="careful, thrifty, quietly ambitious",
+            goal="build up a comfortable stockpile",
+        ),
     ]
     return World(
         locations={loc.name: loc for loc in locations},

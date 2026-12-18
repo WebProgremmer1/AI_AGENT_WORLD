@@ -12,3 +12,4 @@ class Event(BaseModel):
     action: str = ""  # e.g. "gather food"; empty for status events
     success: bool = True
     detail: str = ""  # outcome, or the rejection reason
+    thought: str = ""  # the mind's stated reasoning, if any

@@ -7,7 +7,7 @@ read it freely but can never change the world through it.
 from pydantic import BaseModel
 
 from civilization.events import Event
-from civilization.world import AgentState
+from civilization.world import AgentState, Rules
 
 
 class Observation(BaseModel):
@@ -19,4 +19,5 @@ class Observation(BaseModel):
     resources_here: dict[str, int]
     others_here: list[str]
     town_map: dict[str, list[str]]
+    rules: Rules
     recent_events: list[Event]  # this agent's own events from the previous tick

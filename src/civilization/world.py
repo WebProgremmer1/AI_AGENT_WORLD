@@ -44,6 +44,8 @@ class AgentState(BaseModel):
     id: str
     name: str
     location: str
+    personality: str = ""
+    goal: str = ""
     needs: Needs = Field(default_factory=Needs)
     inventory: dict[str, int] = Field(default_factory=dict)
 
