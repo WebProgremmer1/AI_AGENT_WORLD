@@ -37,10 +37,13 @@ What the numbers show:
 1. **Trade networks form without matchmaking.** 10 to 30 distinct pairs trade, and in every
    town some pairs trade again and again (*repeat pairs*). Each trade raises both partners'
    feelings by 5, and agents prefer partners they like, so first trades become partnerships.
-2. **Different populations develop different economies.** Towns 1, 2 and 5, which have many
-   generous agents, lean on **gifts** (87–145), while town 4, with few generous agents,
-   **barters** (44 trades, 2 gifts). This comes from the random mix of personalities, not
-   from any rule about economies.
+2. **Different populations develop different economies.** Towns 1, 2 and 5 lean on
+   **gifts** (87–145), while town 4 **barters** (44 trades, 2 gifts). The number of generous
+   agents doesn't explain it: town 4 has the most (7). What matters is *who ends up holding
+   food*. In towns 1, 2 and 5, the two or three generous agents who also work at food spots
+   gave 46–85 gifts, 42–76% of all gifts. Town 4 has only one such agent. Town 3 has two
+   but only 20 gifts, so it is not the whole story. Jobs and traits are assigned at random,
+   and no rule mentions economies: the kind of economy comes from how the two combine.
 3. **Friendships and grudges.** Repeated help and trade push some relationships to the 100
    cap. Declined offers and unanswered offers leave small grudges (negative scores).
 4. **Inequality emerges and varies.** Wealth Gini ranges from 0.20 to 0.34. Farmers with
