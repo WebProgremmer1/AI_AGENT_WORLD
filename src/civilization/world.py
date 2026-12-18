@@ -125,6 +125,8 @@ class World(BaseModel):
     agents: dict[str, AgentState]
     offers: list[TradeOffer] = Field(default_factory=list)
     next_offer_number: int = 1
+    climate_enabled: bool = False
+    condition: str = "normal"  # today's weather, see climate.py
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:

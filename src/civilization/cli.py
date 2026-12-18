@@ -2,6 +2,7 @@
 
 uv run civilization run --ticks 50 --seed 1
 uv run civilization run --mind llm --ticks 10 --show-thoughts
+uv run civilization run --agents 15 --ticks 72 --hide-waits
 """
 
 import argparse
@@ -11,8 +12,10 @@ from civilization.config import load_dotenv, load_settings
 from civilization.engine import Simulation
 from civilization.events import Event
 from civilization.llm.budget import CallBudget
+from civilization.metrics import compute_metrics, format_metrics
 from civilization.minds import Mind
 from civilization.scenario import default_minds, default_world
+from civilization.town import generate_town, scripted_minds
 from civilization.world import World
 
 
@@ -41,10 +44,14 @@ def format_summary(world: World) -> list[str]:
     return lines
 
 
-def build_simulation(mind_kind: str, seed: int) -> tuple[Simulation, CallBudget | None]:
-    world = default_world()
+def build_simulation(
+    mind_kind: str, seed: int, agents: int = 0, parallel: int = 1
+) -> tuple[Simulation, CallBudget | None]:
+    """agents=0 means the small 3-person default town."""
+    world = generate_town(agents, seed) if agents else default_world()
     if mind_kind == "scripted":
-        return Simulation(world, default_minds(), seed=seed), None
+        minds = scripted_minds(world, seed) if agents else default_minds()
+        return Simulation(world, minds, seed=seed, parallel_decisions=parallel), None
     from civilization.llm.anthropic_client import AnthropicClient
     from civilization.llm_mind import LLMMind
 
@@ -54,7 +61,7 @@ def build_simulation(mind_kind: str, seed: int) -> tuple[Simulation, CallBudget 
     )
     budget = CallBudget(settings.max_llm_calls)
     minds: dict[str, Mind] = {aid: LLMMind(client, budget) for aid in world.agents}
-    return Simulation(world, minds, seed=seed), budget
+    return Simulation(world, minds, seed=seed, parallel_decisions=parallel), budget
 
 
 def run(
@@ -79,6 +86,8 @@ def run(
     if sim.world.tick % sim.world.ticks_per_day != 0:
         for line in format_summary(sim.world):
             out(line)
+    for line in format_metrics(compute_metrics(sim.world, sim.events)):
+        out(line)
     if budget is not None:
         u = budget.usage
         out(
@@ -94,12 +103,18 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--ticks", type=int, default=50)
     run_parser.add_argument("--seed", type=int, default=1)
     run_parser.add_argument("--mind", choices=["scripted", "llm"], default="scripted")
+    run_parser.add_argument(
+        "--agents", type=int, default=0, help="generate a town with N residents (2-20)"
+    )
+    run_parser.add_argument(
+        "--parallel", type=int, default=1, help="decide for up to K agents at once"
+    )
     run_parser.add_argument("--hide-waits", action="store_true", help="omit 'wait' events")
     run_parser.add_argument("--show-thoughts", action="store_true", help="print agent reasoning")
     args = parser.parse_args(argv)
 
     if args.command == "run":
         load_dotenv()
-        sim, budget = build_simulation(args.mind, args.seed)
+        sim, budget = build_simulation(args.mind, args.seed, args.agents, args.parallel)
         run(sim, args.ticks, args.hide_waits, args.show_thoughts, budget)
     return 0

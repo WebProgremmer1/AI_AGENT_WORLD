@@ -21,6 +21,7 @@ class Observation(BaseModel):
     others_here: list[str]
     town_map: dict[str, list[str]]
     rules: Rules
+    news: str  # today's weather / town news
     offers_for_me: list[TradeOffer]
     my_offers: list[TradeOffer]
     # Last tick's events this agent noticed: its own, those aimed at it, and

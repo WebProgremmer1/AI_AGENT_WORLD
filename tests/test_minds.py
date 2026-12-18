@@ -65,7 +65,8 @@ def test_scripted_mind_crafts_before_eating_raw_food(agent_factory):
 
 def test_scripted_mind_offers_surplus_for_food(agent_factory):
     ada = agent_factory("ada", needs=Needs(satiety=20), inventory={"wood": 5})
-    world = make_world(ada, agent_factory("bram"), food=0)
+    world = make_world(ada, agent_factory("bram", location="field"), food=0)
+    world.agents["ada"].location = "field"  # a food spot that has run out
     sim = Simulation(world, {"ada": FixedMind(), "bram": FixedMind()})
     action = ScriptedMind(work_location="field", food_location="field").decide(sim.observe("ada"))
     assert action.kind == "offer_trade"

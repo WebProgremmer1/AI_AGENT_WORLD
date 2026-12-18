@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from civilization.climate import CONDITIONS
 from civilization.world import AgentState, TradeOffer, World, clamp_need
 
 MAX_MESSAGE_LENGTH = 280
@@ -139,6 +140,8 @@ def validate(action: Action, agent: AgentState, world: World) -> str | None:
         case Move(to=to):
             if to not in here.neighbors:
                 return f"{to!r} is not adjacent to {agent.location!r}"
+            if to in CONDITIONS[world.condition].blocked:
+                return f"the way to {to} is blocked ({world.condition})"
             if agent.needs.energy < rules.move_energy_cost:
                 return "too exhausted to move"
         case Gather(item=item):

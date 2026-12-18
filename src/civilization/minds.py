@@ -78,7 +78,9 @@ class ScriptedMind:
         if observation.resources_here.get("food", 0) > 0:
             return Gather(item="food")
         tradeable = [i for i, n in me.inventory.items() if n >= 2 and i not in rules.nutrition]
-        if observation.others_here and tradeable and not observation.my_offers:
+        # Barter where food grows but has run out: the people there likely carry food.
+        at_food_spot = "food" in observation.resources_here
+        if at_food_spot and observation.others_here and tradeable and not observation.my_offers:
             item = max(tradeable, key=lambda i: (me.count(i), i))
             return OfferTrade(
                 to=observation.others_here[0],

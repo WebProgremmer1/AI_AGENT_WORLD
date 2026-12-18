@@ -52,7 +52,7 @@ def turn_prompt(
     )
     others = ", ".join(observation.others_here) or "nobody"
     lines = [
-        f"Day {observation.day}, tick {observation.tick}.",
+        f"Day {observation.day}, tick {observation.tick}. {observation.news}",
         f"You are at the {observation.location}. Adjacent: {', '.join(observation.neighbors)}.",
         f"Satiety {me.needs.satiety}/100, energy {me.needs.energy}/100.",
         f"You carry: {inventory}.",
