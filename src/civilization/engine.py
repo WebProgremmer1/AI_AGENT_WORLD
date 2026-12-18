@@ -11,17 +11,35 @@ One tick has three parts:
 import random
 
 from civilization import actions
-from civilization.actions import ACTION_TYPES, Action, Consume, Gather, Move, Rest, Say, Wait
+from civilization.actions import (
+    ACTION_TYPES,
+    Action,
+    Consume,
+    Craft,
+    Gather,
+    Give,
+    Move,
+    OfferTrade,
+    RespondTrade,
+    Rest,
+    Say,
+    Wait,
+)
 from civilization.events import Event
 from civilization.minds import Mind
 from civilization.observation import Observation
 from civilization.world import World, clamp_need
 
-# Order matters: agents act where they started the tick, so movement is last.
-# The trade phase slots in before "talk" in M4.
+# Order matters:
+# - Agents act where they started the tick, so movement is last.
+# - Answers to offers come before new offers, and only offers from earlier
+#   ticks can be answered, so nobody reacts to something they could not see.
 PHASES: list[tuple[str, tuple[type, ...]]] = [
-    ("self", (Consume, Rest, Wait)),
+    ("self", (Consume, Rest, Wait, Craft)),
     ("gather", (Gather,)),
+    ("respond", (RespondTrade,)),
+    ("give", (Give,)),
+    ("offer", (OfferTrade,)),
     ("talk", (Say,)),
     ("move", (Move,)),
 ]
@@ -56,6 +74,8 @@ class Simulation:
             ),
             town_map=self.world.town_map(),
             rules=self.world.rules.model_copy(deep=True),
+            offers_for_me=[o.model_copy() for o in self.world.offers if o.to_agent == agent_id],
+            my_offers=[o.model_copy() for o in self.world.offers if o.from_agent == agent_id],
             recent_events=[
                 e for e in self._last_tick_events if e.perceived_by(agent_id, agent.location)
             ],
@@ -100,7 +120,7 @@ class Simulation:
     def _resolve(self, agent_id: str, action: Action, tick: int) -> Event:
         agent = self.world.agents[agent_id]
         label = actions.describe(action)
-        target = actions.target_of(action)
+        target = actions.target_of(action, self.world)
         reason = actions.validate(action, agent, self.world)
         if reason is not None:
             return Event(
@@ -125,6 +145,25 @@ class Simulation:
             location=agent.location,  # after a move this is the destination
             target=target,
         )
+
+    def _expire_offers(self, tick: int) -> list[Event]:
+        ttl = self.world.rules.offer_ttl
+        expired = [o for o in self.world.offers if tick - o.tick + 1 >= ttl]
+        events = []
+        for offer in expired:
+            self.world.offers.remove(offer)
+            self.world.agents[offer.from_agent].adjust_feeling(offer.to_agent, -1)
+            events.append(
+                Event(
+                    tick=tick,
+                    agent_id=offer.from_agent,
+                    kind="status",
+                    detail=f"offer {offer.id} to {offer.to_agent} expired unanswered",
+                    target=offer.to_agent,
+                    location=self.world.agents[offer.from_agent].location,
+                )
+            )
+        return events
 
     def _update_world(self, tick: int) -> list[Event]:
         rules = self.world.rules
@@ -152,6 +191,7 @@ class Simulation:
                         location=where,
                     )
                 )
+        events.extend(self._expire_offers(tick))
         for name in sorted(self.world.locations):
             for node in self.world.locations[name].resources.values():
                 node.amount = min(node.max_amount, node.amount + node.regen_per_tick)

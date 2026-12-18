@@ -25,5 +25,6 @@ the virtual environment's files got the "hidden" flag, and Python 3.13 skips hid
 `.pth` files (which is how the editable install finds `src/`). Clear the flag:
 
 ```bash
-chflags -R nohidden .venv
+chflags -R nohidden .venv        # quick fix
+rm -rf .venv && uv sync          # or rebuild the environment
 ```

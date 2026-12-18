@@ -50,17 +50,29 @@ def describe_event(event: Event, me: str) -> str:
         return f"I did: {event.action} ({event.detail})"
     if event.target == me and event.action.startswith("say"):
         return f"{event.agent_id} said to me: {event.detail}"
+    if event.target == me:
+        outcome = event.detail if event.success else f"failed: {event.detail}"
+        return f"{event.agent_id} did to me: {event.action} ({outcome})"
     if event.action.startswith("say"):
         return f"I overheard {event.agent_id} {event.action}: {event.detail}"
     outcome = event.detail if event.success else f"failed: {event.detail}"
     return f"I saw {event.agent_id} {event.action} ({outcome})"
 
 
+SOCIAL_ECONOMY = ("give", "offer", "accept", "decline")
+
+
 def importance_of(event: Event, me: str) -> int:
     """A cheap rule-based importance score (no LLM call needed)."""
     involves_me = me in (event.agent_id, event.target)
     if event.kind == "status":
+        if "expired" in event.detail:
+            return 3 if involves_me else 1
         return 8 if event.agent_id == me else 5
+    if event.action.startswith(SOCIAL_ECONOMY):
+        if event.target == me and event.action.startswith("give") and event.success:
+            return 8
+        return 7 if involves_me else 3
     if event.action.startswith("say"):
         return 6 if event.target == me else 3
     if event.agent_id == me and not event.success:

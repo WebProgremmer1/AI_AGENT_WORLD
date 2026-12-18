@@ -12,6 +12,10 @@ from civilization.world import AgentState, Rules
 def system_prompt(me: AgentState, rules: Rules, town_map: dict[str, list[str]]) -> str:
     roads = "\n".join(f"- {place}: connects to {', '.join(n)}" for place, n in town_map.items())
     edible = ", ".join(f"{item} (+{gain} satiety)" for item, gain in rules.nutrition.items())
+    recipes = "; ".join(
+        f"{name} = " + " + ".join(f"{n} {item}" for item, n in r.inputs.items())
+        for name, r in rules.recipes.items()
+    )
     return f"""You are {me.name}, a resident of a small town shared with other people.
 Personality: {me.personality or "ordinary"}
 Long-term goal: {me.goal or "live well"}
@@ -22,6 +26,8 @@ How the world works:
 {rules.satiety_decay} and energy by {rules.energy_decay}. Moving costs {rules.move_energy_cost} \
 extra energy. Resting restores {rules.rest_energy_gain} energy.
 - Edible items: {edible}.
+- Recipes (craft tool): {recipes}.
+- There is no money. People barter with offer_trade / respond_trade, or give gifts.
 - Resources regrow slowly; others may take them first.
 - If an action is impossible it is rejected and you will be told why next turn.
 
@@ -50,6 +56,28 @@ def turn_prompt(observation: Observation, memories: list[MemoryEntry] | None = N
         f"Resources here: {resources}.",
         f"Also here: {others}.",
     ]
+    if observation.offers_for_me:
+        lines.append("Trade offers made to you (answer with respond_trade):")
+        lines += [
+            f"- {o.id}: {o.from_agent} gives {o.give_qty} {o.give_item} "
+            f"for your {o.want_qty} {o.want_item}"
+            for o in observation.offers_for_me
+        ]
+    if observation.my_offers:
+        lines.append(
+            "Your open offers: "
+            + "; ".join(
+                f"{o.id} to {o.to_agent}: {o.give_qty} {o.give_item} for {o.want_qty} {o.want_item}"
+                for o in observation.my_offers
+            )
+        )
+    if me.relationships:
+        lines.append("How you feel about people (-100..100):")
+        lines += [
+            f"- {other}: {rel.score} ({rel.trades} trades, {rel.conversations} talks, "
+            f"{rel.gifts_received} gifts from them)"
+            for other, rel in sorted(me.relationships.items())
+        ]
     if memories:
         lines.append("Things you remember (oldest first):")
         lines += [f"- [tick {m.tick}] {m.text}" for m in memories]

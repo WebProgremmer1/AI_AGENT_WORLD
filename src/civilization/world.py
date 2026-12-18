@@ -38,6 +38,31 @@ class Location(BaseModel):
     resources: dict[str, ResourceNode] = Field(default_factory=dict)
 
 
+class Relationship(BaseModel):
+    """How one agent feels about another, built up from interactions."""
+
+    score: int = 0  # -100 (enemy) .. 100 (close friend)
+    conversations: int = 0
+    trades: int = 0
+    gifts_received: int = 0
+
+
+class TradeOffer(BaseModel):
+    id: str
+    tick: int
+    from_agent: str
+    to_agent: str
+    give_item: str
+    give_qty: int
+    want_item: str
+    want_qty: int
+
+
+class Recipe(BaseModel):
+    inputs: dict[str, int]
+    output: str
+
+
 class AgentState(BaseModel):
     """Everything the simulation knows about an agent's body and belongings."""
 
@@ -48,6 +73,14 @@ class AgentState(BaseModel):
     goal: str = ""
     needs: Needs = Field(default_factory=Needs)
     inventory: dict[str, int] = Field(default_factory=dict)
+    relationships: dict[str, Relationship] = Field(default_factory=dict)
+
+    def relationship(self, other: str) -> Relationship:
+        return self.relationships.setdefault(other, Relationship())
+
+    def adjust_feeling(self, other: str, delta: int) -> None:
+        rel = self.relationship(other)
+        rel.score = max(-100, min(100, rel.score + delta))
 
     def count(self, item: str) -> int:
         return self.inventory.get(item, 0)
@@ -72,7 +105,16 @@ class Rules(BaseModel):
     energy_decay: int = 1
     move_energy_cost: int = 3
     rest_energy_gain: int = 20
-    nutrition: dict[str, int] = Field(default_factory=lambda: {"food": 30})
+    nutrition: dict[str, int] = Field(default_factory=lambda: {"food": 30, "bread": 45, "meal": 55})
+    recipes: dict[str, Recipe] = Field(
+        default_factory=lambda: {
+            "bread": Recipe(inputs={"food": 1, "water": 1}, output="bread"),
+            "meal": Recipe(inputs={"food": 1, "wood": 1}, output="meal"),
+        }
+    )
+    offer_ttl: int = 3  # ticks an unanswered trade offer stays open
+    max_open_offers: int = 3
+    max_trade_qty: int = 20
 
 
 class World(BaseModel):
@@ -81,6 +123,8 @@ class World(BaseModel):
     rules: Rules = Field(default_factory=Rules)
     locations: dict[str, Location]
     agents: dict[str, AgentState]
+    offers: list[TradeOffer] = Field(default_factory=list)
+    next_offer_number: int = 1
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
@@ -102,6 +146,9 @@ class World(BaseModel):
     @property
     def day(self) -> int:
         return self.tick // self.ticks_per_day
+
+    def find_offer(self, offer_id: str) -> TradeOffer | None:
+        return next((o for o in self.offers if o.id == offer_id), None)
 
     def town_map(self) -> dict[str, list[str]]:
         """The public road map: location -> sorted neighbors."""

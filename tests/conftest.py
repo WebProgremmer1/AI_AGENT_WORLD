@@ -16,7 +16,8 @@ class FixedMind:
 
     def decide(self, observation: Observation) -> Action:
         self.observations.append(observation)
-        return self.actions.pop(0) if self.actions else Wait()
+        action = self.actions.pop(0) if self.actions else None
+        return action if action is not None else Wait()
 
 
 def make_world(*agents: AgentState, food: int = 1, food_regen: int = 0) -> World:

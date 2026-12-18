@@ -35,6 +35,10 @@ def _string(description: str) -> dict[str, Any]:
     return {"type": "string", "description": description}
 
 
+def _integer(description: str) -> dict[str, Any]:
+    return {"type": "integer", "description": description}
+
+
 ACTION_TOOLS: list[ToolSpec] = [
     ToolSpec(
         name="move",
@@ -70,6 +74,42 @@ ACTION_TOOLS: list[ToolSpec] = [
         parameters=_schema(
             to=_string("The id of a person at your location."),
             message=_string("What you say."),
+        ),
+    ),
+    ToolSpec(
+        name="craft",
+        description="Turn ingredients from your inventory into a better item using a recipe.",
+        parameters=_schema(recipe=_string("Recipe name.")),
+    ),
+    ToolSpec(
+        name="give",
+        description="Give items to a person at your location, expecting nothing back.",
+        parameters=_schema(
+            to=_string("The id of a person at your location."),
+            item=_string("Item name."),
+            qty=_integer("How many (at least 1)."),
+        ),
+    ),
+    ToolSpec(
+        name="offer_trade",
+        description=(
+            "Propose a barter to a person at your location. They can accept or decline "
+            "on their next turn; the offer expires after a few ticks."
+        ),
+        parameters=_schema(
+            to=_string("The id of a person at your location."),
+            give_item=_string("What you give."),
+            give_qty=_integer("How many you give."),
+            want_item=_string("What you want in return."),
+            want_qty=_integer("How many you want."),
+        ),
+    ),
+    ToolSpec(
+        name="respond_trade",
+        description="Accept or decline a trade offer someone made to you.",
+        parameters=_schema(
+            offer_id=_string("The offer id, e.g. o3."),
+            accept={"type": "boolean", "description": "true to accept, false to decline."},
         ),
     ),
 ]

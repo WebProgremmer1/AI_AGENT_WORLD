@@ -2,7 +2,7 @@
 
 from conftest import FixedMind, make_world
 
-from civilization.actions import Consume, Gather, Move, Rest, Wait
+from civilization.actions import Consume, Gather, Move, OfferTrade, Rest, Wait
 from civilization.engine import Simulation
 from civilization.minds import ScriptedMind
 from civilization.world import Needs
@@ -41,3 +41,32 @@ def test_content_agent_works_at_work_location(agent_factory):
 
 def test_agent_waits_when_nothing_to_do(agent_factory):
     assert decide(agent_factory(location="field"), food=0) == Wait()
+
+
+def test_scripted_mind_accepts_food_when_hungry(agent_factory):
+    world = make_world(
+        agent_factory("ada", needs=Needs(satiety=60), inventory={"wood": 2}),
+        agent_factory("bram", inventory={"food": 3}),
+    )
+    bram = FixedMind(
+        OfferTrade(to="ada", give_item="food", give_qty=1, want_item="wood", want_qty=1)
+    )
+    sim = Simulation(world, {"ada": ScriptedMind(work_location="yard"), "bram": bram})
+    sim.run(2)
+    assert world.agents["ada"].count("food") == 1
+
+
+def test_scripted_mind_crafts_before_eating_raw_food(agent_factory):
+    agent = agent_factory(needs=Needs(satiety=20), inventory={"food": 1, "wood": 1})
+    sim = Simulation(make_world(agent), {agent.id: FixedMind()})
+    action = ScriptedMind(work_location="field").decide(sim.observe(agent.id))
+    assert action.kind == "craft" and action.recipe == "meal"
+
+
+def test_scripted_mind_offers_surplus_for_food(agent_factory):
+    ada = agent_factory("ada", needs=Needs(satiety=20), inventory={"wood": 5})
+    world = make_world(ada, agent_factory("bram"), food=0)
+    sim = Simulation(world, {"ada": FixedMind(), "bram": FixedMind()})
+    action = ScriptedMind(work_location="field", food_location="field").decide(sim.observe("ada"))
+    assert action.kind == "offer_trade"
+    assert (action.to, action.give_item, action.want_item) == ("bram", "wood", "food")

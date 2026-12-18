@@ -133,4 +133,4 @@ def test_default_scenario_is_reproducible():
 def test_default_scenario_agents_survive_two_days():
     sim = Simulation(default_world(), default_minds(), seed=1)
     events = sim.run(48)
-    assert not [e for e in events if e.kind == "status"]
+    assert not [e for e in events if e.detail in ("is starving", "is exhausted")]
