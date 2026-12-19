@@ -4,7 +4,16 @@ from pydantic import BaseModel
 
 from civilization.village.events import Event
 from civilization.village.memory import Recall
-from civilization.village.model import Citizen, Contract, Job, Message, Rules, Tile, TradeOffer
+from civilization.village.model import (
+    Citizen,
+    Contract,
+    Group,
+    Job,
+    Message,
+    Rules,
+    Tile,
+    TradeOffer,
+)
 from civilization.village.relationships import Relationship
 from civilization.village.world_events import EnvironmentEvent
 
@@ -52,4 +61,6 @@ class Observation(BaseModel):
     relationships: dict[str, Relationship] = {}  # my own view of others (last changes only)
     active_events: list[EnvironmentEvent] = []  # public conditions everyone knows about
     recall: Recall | None = None  # my retrieved memories and beliefs (set before deciding)
+    rules_version: int = 4  # which rule set this village runs under
+    my_group: Group | None = None  # my group, its store and ration (rules version 4)
     triggers: list[str] = []  # why I'm being asked to decide now (set by the orchestrator)

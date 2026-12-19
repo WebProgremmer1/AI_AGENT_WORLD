@@ -130,3 +130,19 @@ long_term_goal = "Accumulate resources and become the most successful producer a
 current_goal = "Turn my wood into tools."
 inventory = { food = 3, wood = 2 }
 traits = { generosity = 0.25, sociability = 0.5, ambition = 0.9, risk_tolerance = 0.6, curiosity = 0.55, greed = 0.8, honesty = 0.3, loyalty = 0.3, fairness = 0.35 }
+
+[[groups]]
+id = "emma_table"
+name = "Emma's Table"
+purpose = "Keep a shared food store so nobody in the group goes hungry."
+leader = "emma"
+members = ["emma", "arthur"]
+store_door = "home_emma"
+
+[[groups]]
+id = "oliver_stores"
+name = "Oliver's Stores"
+purpose = "Hold a private stockpile for one."
+leader = "oliver"
+members = ["oliver"]
+store_door = "home_oliver"

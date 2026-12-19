@@ -20,7 +20,7 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, contracts
+from civilization.village import community, contracts, groups
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
@@ -107,6 +107,7 @@ class VillageEngine:
             community.close_ballot(self)
             for worker in v.citizens.values():
                 worker.harvested_today = 0
+                worker.drawn_today = 0
         self._update_environment()
         order = self.turn_order()
         for cid in order:
@@ -200,7 +201,10 @@ class VillageEngine:
                 if len(mine) == 8:
                     break
         mine.reverse()
+        group = v.group_of(cid) if self.rules_version >= 4 else None
         return Observation(
+            rules_version=self.rules_version,
+            my_group=group.model_copy(deep=True) if group else None,
             community=v.community(),
             voted=cid in v.votes,
             available={
@@ -665,6 +669,10 @@ class VillageEngine:
         v, r = self.village, self.village.rules
         if isinstance(action, community.CivicAction):
             return community.validate(v, c, action)
+        if isinstance(action, groups.GroupAction):
+            if self.rules_version < 4:
+                return "not available under these rules"
+            return groups.validate(v, c, action)
         if isinstance(action, TradeAction) and action.message:
             if error := self._check_message(c, action):
                 return error
@@ -807,6 +815,8 @@ class VillageEngine:
         act = c.activity
         if isinstance(action, community.CivicAction):
             community.apply(self, c, action, why)
+        elif isinstance(action, groups.GroupAction):
+            groups.apply(self, c, action, why)
         elif isinstance(action, contracts.ContractAction):
             contracts.apply(self, c, action, why)
         elif isinstance(action, Train):

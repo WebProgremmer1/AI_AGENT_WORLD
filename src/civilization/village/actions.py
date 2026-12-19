@@ -136,6 +136,19 @@ class Quarry(BaseModel):
     type: Literal["quarry"] = "quarry"
 
 
+class DrawRation(BaseModel):
+    """Take your daily ration from your group's food store, standing at its door."""
+
+    type: Literal["draw_ration"] = "draw_ration"
+
+
+class Deposit(BaseModel):
+    """Put food into your group's store, standing at its door."""
+
+    type: Literal["deposit"] = "deposit"
+    food: int = Field(ge=1)
+
+
 AnyAction = (
     MoveTo
     | Work
@@ -157,6 +170,8 @@ AnyAction = (
     | AnswerContract
     | Deliver
     | GiveGift
+    | DrawRation
+    | Deposit
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

@@ -149,6 +149,12 @@ ACTION_TOOLS: list[ToolSpec] = [
         "Change job after training at its workplace, if training is available.",
         occupation=_string("New job name"),
     ),
+    _tool("draw_ration", "Take your daily ration of food from your group's store, at its door."),
+    _tool(
+        "deposit",
+        "Put food into your group's store, at its door.",
+        food=_integer("Food to deposit, 1 or more."),
+    ),
     _tool(
         "give_gift",
         "Give goods to someone next to you, asking nothing in return.",

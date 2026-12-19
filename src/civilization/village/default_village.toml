@@ -184,3 +184,19 @@ long_term_goal = "Keep my household secure and stand by those who treat me fairl
 current_goal = "Gather wood and keep a small reserve."
 inventory = { food = 3, wood = 1 }
 traits = { generosity = 0.5, sociability = 0.4, ambition = 0.4, risk_tolerance = 0.25, curiosity = 0.35, greed = 0.35, honesty = 0.8, loyalty = 0.9, fairness = 0.7 }
+
+[[groups]]
+id = "emma_table"
+name = "Emma's Table"
+purpose = "Keep a shared food store so nobody in the group goes hungry."
+leader = "emma"
+members = ["emma", "arthur"]
+store_door = "home_emma"
+
+[[groups]]
+id = "sophie_hearth"
+name = "Sophie's Hearth"
+purpose = "Share food and wood within one household."
+leader = "sophie"
+members = ["sophie", "henry"]
+store_door = "home_shared"

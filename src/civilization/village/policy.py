@@ -24,6 +24,8 @@ from civilization.village.actions import (
     CounterTrade,
     Decision,
     Deliver,
+    Deposit,
+    DrawRation,
     GiveGift,
     MoveTo,
     ProposeContract,
@@ -115,6 +117,8 @@ class RoutinePolicy:
             return answer
         if me.needs.hunger >= rules.hungry_at and me.count("food") > 0:
             return Decision(action=Consume(amount=1), summary="I'm hungry, so I eat.")
+        if group_move := self._group_store(obs):
+            return group_move
         if me.needs.energy < rules.min_work_energy + rules.work_energy_cost:
             if obs.location != me.home:
                 return Decision(action=MoveTo(destination_id=me.home), summary="Tired; going home.")
@@ -179,6 +183,34 @@ class RoutinePolicy:
         if obs.location != work_site:
             return Decision(action=MoveTo(destination_id=work_site), summary="Heading to work.")
         return Decision(action=Work(), summary="Working.")
+
+    @staticmethod
+    def _group_store(obs: Observation) -> Decision | None:
+        """Version 4: deposit spare food at my group's store; when hungry and empty-handed,
+        draw from it."""
+        group, me = obs.my_group, obs.me
+        if obs.rules_version < 4 or group is None:
+            return None
+        at_store = obs.location == group.store_door
+        spare = me.count("food") - (3 + round(5 * me.traits.generosity))
+        if at_store and spare > 0:
+            return Decision(
+                action=Deposit(food=spare), summary="(scripted) Adding spare food to our store."
+            )
+        if (
+            me.needs.hunger >= obs.rules.hungry_at
+            and not me.count("food")
+            and group.store_food > 0
+            and me.drawn_today < group.ration_per_day
+            and group.barred.get(me.id, 0) <= obs.tick
+        ):
+            if not at_store:
+                return Decision(
+                    action=MoveTo(destination_id=group.store_door),
+                    summary="(scripted) Going to our store for a ration.",
+                )
+            return Decision(action=DrawRation(), summary="(scripted) Drawing my ration.")
+        return None
 
     def _community(self, obs: Observation) -> Decision | None:
         me = obs.me

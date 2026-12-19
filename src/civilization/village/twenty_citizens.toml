@@ -475,3 +475,19 @@ long_term_goal = "Develop a circle of regular trading partners."
 current_goal = "Secure food and start work."
 inventory = { food = 3, wood = 2 }
 traits = { generosity = 0.3, sociability = 0.2, ambition = 0.5, risk_tolerance = 0.6, curiosity = 0.5, greed = 0.5, honesty = 0.4, loyalty = 0.55, fairness = 0.45 }
+
+[[groups]]
+id = "emma_table"
+name = "Emma's Table"
+purpose = "Keep a shared food store so nobody in the group goes hungry."
+leader = "emma"
+members = ["emma", "arthur", "felix", "nora", "leila", "zoe", "maya", "ravi", "sam"]
+store_door = "home_emma"
+
+[[groups]]
+id = "kai_company"
+name = "Kai's Company"
+purpose = "Pool food and labour to grow together."
+leader = "kai"
+members = ["kai", "theo", "june", "sophie", "henry", "ada", "iris", "pavel"]
+store_door = "home_ash"

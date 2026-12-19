@@ -305,3 +305,19 @@ long_term_goal = "Trade timber for a steady food supply."
 current_goal = "Secure food and start work."
 inventory = { food = 1, wood = 1 }
 traits = { generosity = 0.6, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.4, curiosity = 0.6, greed = 0.4, honesty = 0.6, loyalty = 0.35, fairness = 0.55 }
+
+[[groups]]
+id = "emma_table"
+name = "Emma's Table"
+purpose = "Keep a shared food store so nobody in the group goes hungry."
+leader = "emma"
+members = ["emma", "arthur", "felix", "nora"]
+store_door = "home_emma"
+
+[[groups]]
+id = "sophie_hearth"
+name = "Sophie's Hearth"
+purpose = "Share food and wood within one household."
+leader = "sophie"
+members = ["sophie", "henry", "iris", "ada"]
+store_door = "home_shared"

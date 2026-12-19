@@ -212,6 +212,22 @@ class Traits(BaseModel):
     fairness: float = Field(0.5, ge=0, le=1)
 
 
+class Group(BaseModel):
+    """A set of villagers who share a food store kept at one building."""
+
+    id: str
+    name: str
+    purpose: str
+    founder: str
+    leader: str
+    members: list[str]
+    store_food: int = Field(0, ge=0)
+    store_door: str  # building id where the store is kept
+    ration_per_day: int = 1
+    barred: dict[str, int] = {}  # citizen -> tick when barring ends
+    history: list[int] = []
+
+
 class Needs(BaseModel):
     hunger: int = Field(0, ge=0, le=100)  # 0 = full, 100 = starving
     energy: int = Field(100, ge=0, le=100)
@@ -247,6 +263,8 @@ class Citizen(BaseModel):
     last_summary: str = ""
     return_job: str | None = None
     harvested_today: int = 0
+    group: str | None = None
+    drawn_today: int = 0  # rations drawn from the group store today
     # Food left over from work under changed conditions (a drought, winter, harvest or
     # storm), so fractional output adds up instead of being rounded away. Rules version 2
     # kept it in thousandths (food_carry); version 3 keeps it exact (food_remainder).
@@ -313,6 +331,7 @@ class Village(BaseModel):
     next_offer_id: int = 1
     environment: list[EnvironmentEvent] = []  # scheduled, active and ended events
     next_env_id: int = 1
+    groups: dict[str, Group] = {}
     jobs: dict[str, Job] = {}  # empty means the default jobs (also for saves from before jobs)
     # Ids of offers and agreements that may still be open, in creation order. Not saved.
     _open_ids: "OpenIdCache" = PrivateAttr(default_factory=lambda: OpenIdCache())
@@ -356,6 +375,14 @@ class Village(BaseModel):
                     raise ValueError(f"job {name}: input {item} must be positive, got {n}")
         if any(cid != c.id for cid, c in self.citizens.items()):
             raise ValueError("citizen id mismatch")
+        for gid, g in self.groups.items():
+            if gid != g.id:
+                raise ValueError(f"group id mismatch for {gid}")
+            if g.store_door not in self.buildings:
+                raise ValueError(f"group {gid}: unknown store door {g.store_door!r}")
+            for member in g.members:
+                if member not in self.citizens:
+                    raise ValueError(f"group {gid}: unknown member {member!r}")
         for k, deal in self.contracts.items():
             if (
                 k != deal.id
@@ -465,6 +492,14 @@ class Village(BaseModel):
     def job_of(self, cid: str) -> Job:
         return self.jobs[self.citizens[cid].occupation]
 
+    def group_of(self, cid: str) -> Group | None:
+        group = self.citizens[cid].group
+        return self.groups.get(group) if group else None
+
+    def store_at(self, building_id: str) -> Group | None:
+        """The group whose food store is kept at this building, if any."""
+        return next((g for g in self.groups.values() if g.store_door == building_id), None)
+
     def building_at(self, tile: Tile) -> Building | None:
         """The building whose door is on this tile (where work, rest and meetings happen)."""
         return next((b for b in self.buildings.values() if b.door == tile), None)
@@ -507,7 +542,21 @@ def load_village(source: str | Path | None = None) -> Village:
         door = buildings[c["home"]].door
         citizens[c["id"]] = Citizen(**c, x=door[0], y=door[1])
     rules = Rules(**data.get("rules", {}))
+    groups = {}
+    for g in data.get("groups", []):
+        if g["id"] in groups:
+            raise ValueError(f"duplicate group {g['id']}")
+        for member in g["members"]:
+            if member not in citizens:
+                raise ValueError(f"group {g['id']}: unknown member {member!r}")
+            if citizens[member].group is not None:
+                raise ValueError(f"{member} is in two groups")
+            citizens[member].group = g["id"]
+        if g["store_door"] not in buildings:
+            raise ValueError(f"group {g['id']}: unknown store door {g['store_door']!r}")
+        groups[g["id"]] = Group(**g, founder=g["leader"])
     return Village(
+        groups=groups,
         width=data["width"],
         height=data["height"],
         rules=rules,
