@@ -8,12 +8,17 @@ cites the memories it came from and is stored as an inference, not a fact.
 from collections import defaultdict
 
 from civilization.village.memory import BeliefDraft, MemoryRecord, ReflectionContext
+from civilization.village.model import Items
 
 MAX_BELIEFS = 3
 
 
 def _sides(m: MemoryRecord, prefix: str) -> dict[str, int]:
     return {k[len(prefix) :]: int(v) for k, v in m.details.items() if k.startswith(prefix)}
+
+
+def _unit(item: str) -> str:
+    return "tool" if item == "tools" else item
 
 
 def mock_reflect(ctx: ReflectionContext) -> list[BeliefDraft]:
@@ -28,10 +33,11 @@ def mock_reflect(ctx: ReflectionContext) -> list[BeliefDraft]:
             pairs[(g, t)].append((gn, tn, m.memory_id))
     for (g, t), rows in sorted(pairs.items()):
         gave_n, got_n = sum(r[0] for r in rows), sum(r[1] for r in rows)
+        gave, got = Items(**{g: gave_n}).describe(), Items(**{t: got_n}).describe()
         drafts.append(
             BeliefDraft(
-                content=f"I traded {gave_n} {g} for {got_n} {t} recently: "
-                f"about {gave_n / got_n:.1f} {g} per {t}.",
+                content=f"I traded {gave} for {got} recently: "
+                f"about {gave_n / got_n:.1f} {_unit(g)} per {_unit(t)}.",
                 source_memory_ids=[r[2] for r in rows],
             )
         )

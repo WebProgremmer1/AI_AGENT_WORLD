@@ -36,11 +36,37 @@
       <p id="error" class="error" role="alert" hidden></p>
       <section class="experiments" aria-labelledby="exp-title">
         <h2 id="exp-title">Experiments</h2>
-        <p>Droughts, harvests and wood shortages arrive in Milestone 3. You will be able to set the severity and duration here and watch how citizens respond.</p>
-        <div class="exp-row">
-          <select disabled><option>Drought</option></select>
-          <button type="button" disabled>Apply event</button>
+        <p class="exp-note">You change the conditions, not the citizens: an event alters production, and each citizen decides what to do about it.</p>
+        <form id="exp-form" class="exp-row">
+          <label>Event
+            <select id="exp-type">
+              <option value="drought">Drought</option>
+              <option value="harvest">Abundant harvest (+50%)</option>
+              <option value="wood_shortage">Wood shortage (forest halved)</option>
+            </select>
+          </label>
+          <label id="exp-severity-label">Severity
+            <select id="exp-severity">
+              <option value="mild">Mild: farm yields −50%</option>
+              <option value="severe">Severe: farm yields −70%</option>
+            </select>
+          </label>
+          <label>Days <input id="exp-days" type="number" min="1" max="10" value="2" required></label>
+          <button type="submit">Apply event</button>
+        </form>
+        <ul id="active-events" class="active-events" aria-live="polite"></ul>
+        <div class="exp-row saves">
+          <label>Save as <input id="save-name" value="experiment-1" pattern="[A-Za-z0-9_\-]{1,40}" title="Letters, digits, dashes or underscores"></label>
+          <button id="save" type="button">Save</button>
+          <label>Saved <select id="save-list"><option value="">(none yet)</option></select></label>
+          <button id="load" type="button">Load</button>
         </div>
+        <p id="exp-status" class="exp-status" role="status"></p>
+      </section>
+      <section class="metrics" aria-labelledby="metrics-title">
+        <h2 id="metrics-title">Village figures</h2>
+        <p class="exp-note">Counted from the ledger: offers, actual exchanges, hunger, stocks and relationship changes.</p>
+        <div id="metrics" class="metrics-grid"></div>
       </section>
     </section>
 

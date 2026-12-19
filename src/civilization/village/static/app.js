@@ -14,6 +14,8 @@ const state = {
   selected: null,
   lastEventId: 0,
   feed: [],
+  tab: "overview",   // inspector tab
+  metricsTick: -1,
 };
 
 function placeName(id) {
@@ -25,6 +27,7 @@ const ACTIVITY = { idle: "idle", thinking: "thinking", moving: "walking", workin
 const TALK = new Set(["message_sent"]);
 const TRADE = new Set(["trade_accepted", "gift_given"]);
 const OFFER = new Set(["trade_proposed", "trade_countered", "trade_rejected", "trade_cancelled", "trade_expired"]);
+const ENV = new Set(["environment_started", "environment_ended", "environment_scheduled"]);
 const HIDDEN_IN_FEED = new Set(["message_delivered", "wait_started"]);
 const KIND_STYLE = {
   forest: { fill: "#4f7a45", roof: "#3c5f35" },
@@ -98,8 +101,19 @@ function drawBuildings(snap) {
         ctx.beginPath(); ctx.arc(tx, ty, 11, 0, Math.PI * 2); ctx.fill();
       }
     } else if (b.kind === "farm") {
-      ctx.fillStyle = style.fill; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
-      ctx.strokeStyle = style.roof; ctx.lineWidth = 2;
+      const kinds = new Set((snap.active_events || []).map((e) => e.type));
+      // the farm shows its conditions: parched in a drought, lush in a good harvest
+      const fill = kinds.has("drought") ? "#b08a5c" : kinds.has("harvest") ? "#7fbf4d" : style.fill;
+      ctx.fillStyle = fill; ctx.fillRect(x + 3, y + 3, w - 6, h - 6);
+      ctx.strokeStyle = kinds.has("harvest") ? "#4d7f2e" : style.roof; ctx.lineWidth = 2;
+      if (kinds.has("drought")) {
+        ctx.save(); ctx.strokeStyle = "rgba(70, 45, 15, 0.7)"; ctx.lineWidth = 1.5;
+        for (let i = 0; i < 6; i++) {
+          const cx0 = x + 12 + noise(i, 11) * (w - 24), cy0 = y + 10 + noise(13, i) * (h - 20);
+          ctx.beginPath(); ctx.moveTo(cx0, cy0); ctx.lineTo(cx0 + 8, cy0 + 5); ctx.lineTo(cx0 + 12, cy0 + 1); ctx.stroke();
+        }
+        ctx.restore();
+      }
       for (let row = y + 14; row < y + h - 6; row += 12) {
         ctx.beginPath(); ctx.moveTo(x + 10, row); ctx.lineTo(x + w - 10, row); ctx.stroke();
       }
@@ -218,11 +232,26 @@ function timeOfDayName(snap) {
   return `${name}, tick ${snap.time_of_day} of ${snap.ticks_per_day}`;
 }
 
+const EVENT_NAME = { drought: "drought", harvest: "abundant harvest", wood_shortage: "wood shortage" };
+
+function updateActiveEvents(snap) {
+  const items = (snap.active_events || []).map((e) => {
+    const days = (e.end_tick - snap.tick) / snap.ticks_per_day;
+    const li = el("li", e.public_description, e.type);
+    li.append(el("span", `${days.toFixed(1)} days left`, "left"));
+    return li;
+  });
+  $("active-events").replaceChildren(...items);
+}
+
 function updateHeader(snap) {
   $("day").textContent = `Day ${snap.day}`;
   $("time-of-day").textContent = timeOfDayName(snap);
   $("population").textContent = `${snap.population} citizens`;
-  $("event").textContent = snap.active_event ? snap.active_event : "no active event";
+  const active = snap.active_events || [];
+  $("event").textContent = active.length ? active.map((e) => EVENT_NAME[e.type]).join(" and ") : "no active event";
+  $("event").classList.toggle("active", active.length > 0);
+  updateActiveEvents(snap);
   $("woodlot").textContent = `forest: ${snap.woodlot_stock} wood, ${snap.open_offers} open ${snap.open_offers === 1 ? "offer" : "offers"}`
     + (snap.model_calls ? `, ${snap.model_calls} model decisions` : "");
   const play = $("play");
@@ -283,7 +312,15 @@ async function renderInspector() {
   }
   const who = el("div", undefined, "who");
   who.append(el("strong", c.name), el("span", c.occupation));
-  const parts = [who, el("p", c.personality, "personality")];
+  const parts = [who, el("p", c.personality, "personality"), tabs()];
+  if (state.tab === "relationships") {
+    box.replaceChildren(...parts, ...relationshipsView(c));
+    return;
+  }
+  if (state.tab === "memory") {
+    box.replaceChildren(...parts, ...memoryView(c));
+    return;
+  }
 
   const dl = document.createElement("dl");
   const row = (term, value) => {
@@ -336,6 +373,136 @@ async function renderInspector() {
   box.replaceChildren(...parts);
 }
 
+const TABS = [["overview", "Overview"], ["relationships", "Relationships"], ["memory", "Memory"]];
+
+function tabs() {
+  const bar = el("div", undefined, "tabs");
+  bar.setAttribute("role", "tablist");
+  for (const [id, text] of TABS) {
+    const b = el("button", text);
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(state.tab === id));
+    b.addEventListener("click", () => { state.tab = id; renderInspector(); });
+    bar.append(b);
+  }
+  return bar;
+}
+
+const citizenName = (id) => state.snap?.citizens.find((x) => x.id === id)?.name || id;
+
+function relationshipsView(c) {
+  const out = [el("p", "Each side's own view, from what actually happened. Scores run from −100 to 100.", "hint")];
+  for (const [other, both] of Object.entries(c.relationships)) {
+    const box = el("div", undefined, "rel");
+    const name = citizenName(other);
+    box.append(el("h4", name));
+    const line = (who, r) => {
+      const p = el("p", undefined, "scores");
+      p.append(`${who}: `, el("b", `trust ${r.trust}, affinity ${r.affinity}, respect ${r.respect}`), el("span", r.label, "tag"));
+      return p;
+    };
+    box.append(line(`${c.name} → ${name}`, both.toward), line(`${name} → ${c.name}`, both.from));
+    const history = both.toward.history.slice(-5).reverse();
+    if (history.length) {
+      const ul = el("ul", undefined, "recent");
+      for (const h of history) {
+        const li = el("li", `t${h.tick} ${h.dimension} ${h.delta > 0 ? "+" : ""}${h.delta}: ${h.reason}`);
+        li.append(el("span", `evt-${h.event_id}`, "src"));
+        ul.append(li);
+      }
+      box.append(ul);
+    }
+    out.push(box);
+  }
+  return out;
+}
+
+function memoryItem(m) {
+  const li = el("li", `t${m.created_tick}: ${m.content}`);
+  if (m.provenance === "reported_statement") li.append(el("span", "what they said", "tag reported"));
+  if (m.provenance === "inference") li.append(el("span", "belief", "tag inference"));
+  const sources = [...m.source_memory_ids, ...m.source_event_ids.map((id) => `evt-${id}`)];
+  if (sources.length) li.append(el("span", `${m.memory_id} ← ${sources.join(", ")}`, "src"));
+  return li;
+}
+
+function memoryView(c) {
+  const out = [el("p", "Private to this citizen. Beliefs are their own conclusions and may be wrong.", "hint")];
+  const section = (title, items) => {
+    out.push(el("h3", title, "recent-title"));
+    const ul = el("ul", undefined, "recent");
+    if (!items.length) ul.append(el("li", "nothing yet"));
+    for (const m of items.slice().reverse()) ul.append(memoryItem(m));
+    out.push(ul);
+  };
+  section("Beliefs", c.memories.beliefs);
+  section("Recent (working memory)", c.memories.working);
+  section("Long-term memories", c.memories.episodic);
+  return out;
+}
+
+// ---------- experiments, saves and figures ----------
+
+function setStatus(text) { $("exp-status").textContent = text; }
+
+async function refreshSaves() {
+  try {
+    const { saves } = await api("/api/saves");
+    const list = $("save-list");
+    const options = saves.map((s) => {
+      const o = el("option", `${s.name} (day ${s.day}, tick ${s.tick})`);
+      o.value = s.name;
+      return o;
+    });
+    if (!options.length) { const o = el("option", "(none yet)"); o.value = ""; options.push(o); }
+    list.replaceChildren(...options);
+  } catch (err) { showError(err); }
+}
+
+function table(headers, rows) {
+  const t = document.createElement("table");
+  const head = document.createElement("tr");
+  for (const h of headers) head.append(el("th", h));
+  t.append(head);
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    r.forEach((cell, i) => tr.append(el("td", String(cell), i ? "num" : "")));
+    t.append(tr);
+  }
+  return t;
+}
+
+async function refreshMetrics(snap) {
+  if (snap.tick === state.metricsTick) return;
+  state.metricsTick = snap.tick;
+  let m;
+  try { m = await api("/api/metrics"); } catch (err) { showError(err); return; }
+  const block = (title, ...content) => { const d = document.createElement("div"); d.append(el("h3", title), ...content); return d; };
+  const offers = table(["Offers", "count"], Object.entries(m.offers_by_status).map(([k, n]) => [k, n]));
+  const ex = m.exchanges.filter((e) => e.pair !== "mixed");
+  const exchanges = ex.length
+    ? table(["Pair", "traded", "rate"], ex.map((e) => {
+        const [a, b] = e.pair.split("/");
+        return [e.pair, `${e[a]} ${a} ↔ ${e[b]} ${b}`, `${e.ratio} ${e.unit}`];
+      }))
+    : el("p", "No completed trades yet.", "hint");
+  const ids = Object.keys(m.stocks);
+  const stocks = table(["Citizen", "food", "wood", "tools", "hungry days"],
+    ids.map((id) => [citizenName(id), m.stocks[id].food, m.stocks[id].wood, m.stocks[id].tools, m.hungry_days[id]]));
+  const changes = el("ul");
+  for (const ch of m.relationship_changes.slice(-6).reverse()) {
+    changes.append(el("li", `t${ch.tick} ${citizenName(ch.source)} → ${citizenName(ch.target)}: ${ch.dimension} ${ch.delta > 0 ? "+" : ""}${ch.delta} (evt-${ch.event_id})`));
+  }
+  if (!m.relationship_changes.length) changes.append(el("li", "none yet"));
+  $("metrics").replaceChildren(
+    block("Trade offers", offers),
+    block("Actual exchanges", exchanges, el("p", `${m.gifts.length} gift${m.gifts.length === 1 ? "" : "s"} given`, "hint")),
+    block("Stocks and hunger", stocks, el("p", `Totals: ${m.totals.food} food, ${m.totals.wood} wood, ${m.totals.tools} tools; forest ${m.woodlot_stock} wood`, "hint")),
+    block("Relationship changes", changes),
+  );
+}
+
 function select(id) {
   state.selected = id;
   if (state.snap) updateCitizenList(state.snap);
@@ -345,7 +512,7 @@ function select(id) {
 function addToFeed(events, snap) {
   for (const e of events) {
     if (HIDDEN_IN_FEED.has(e.type)) continue;
-    const kind = !e.success ? "failed" : TALK.has(e.type) ? "talk" : TRADE.has(e.type) ? "trade" : OFFER.has(e.type) ? "offer" : "";
+    const kind = !e.success ? "failed" : ENV.has(e.type) ? "env" : TALK.has(e.type) ? "talk" : TRADE.has(e.type) ? "trade" : OFFER.has(e.type) ? "offer" : "";
     const li = el("li", undefined, kind);
     const day = Math.floor(e.tick / snap.ticks_per_day);
     li.append(el("time", `d${day} t${e.tick % snap.ticks_per_day}`), e.message);
@@ -357,7 +524,12 @@ function addToFeed(events, snap) {
 
 // ---------- polling ----------
 
+// One refresh at a time: a click-triggered refresh racing the timer would fetch the same
+// new events twice and show them twice in the feed.
+let refreshing = false;
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   try {
     const snap = await api("/api/snapshot");
     if (!state.snap || snap.tick !== state.snap.tick) {
@@ -375,9 +547,12 @@ async function refresh() {
     }
     state.snap = snap;
     updateHeader(snap);
+    refreshMetrics(snap);
     showError(null);
   } catch (err) {
     showError(err);
+  } finally {
+    refreshing = false;
   }
 }
 
@@ -399,10 +574,56 @@ $("speed").addEventListener("change", async (event) => {
 });
 $("reset").addEventListener("click", async () => {
   await api("/api/reset", { method: "POST" }).catch(showError);
-  state.lastEventId = 0; state.feed = []; state.snap = null;
+  state.lastEventId = 0; state.feed = []; state.snap = null; state.metricsTick = -1;
   $("feed").replaceChildren();
   refresh();
 });
+$("exp-type").addEventListener("change", (event) => {
+  const drought = event.target.value === "drought";
+  $("exp-severity").disabled = !drought;
+  if (!drought) $("exp-severity").value = "mild";
+});
+$("exp-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const { event: e } = await api("/api/environment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: $("exp-type").value,
+        severity: $("exp-severity").value,
+        duration_days: Number($("exp-days").value),
+      }),
+    });
+    setStatus(`Scheduled from tick ${e.start_tick}: ${e.public_description}`);
+  } catch (err) { setStatus(`Not applied: ${err.message}`); }
+  refresh();
+});
+$("save").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/save", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("save-name").value.trim() }),
+    });
+    setStatus(`Saved as “${r.name}”.`);
+    refreshSaves();
+  } catch (err) { setStatus(`Not saved: ${err.message}`); }
+});
+$("load").addEventListener("click", async () => {
+  const name = $("save-list").value;
+  if (!name) { setStatus("Nothing to load yet: save first."); return; }
+  try {
+    await api("/api/load", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    state.lastEventId = 0; state.feed = []; state.snap = null; state.metricsTick = -1;
+    $("feed").replaceChildren();
+    setStatus(`Loaded “${name}”. The simulation is paused.`);
+    refresh();
+  } catch (err) { setStatus(`Not loaded: ${err.message}`); }
+});
+
 canvas.addEventListener("click", (event) => {
   if (!state.snap) return;
   const rect = canvas.getBoundingClientRect();
@@ -415,5 +636,6 @@ canvas.addEventListener("click", (event) => {
 });
 
 refresh();
+refreshSaves();
 setInterval(refresh, 200);
 requestAnimationFrame(render);

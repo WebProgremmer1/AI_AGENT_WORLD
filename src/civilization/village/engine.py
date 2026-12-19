@@ -263,6 +263,18 @@ class VillageEngine:
             **c.model_dump(),
             "location": here.id if here else None,
             "relationships": relationships,
+            "memories": {
+                "working": [
+                    self.memory.records[i].model_dump() for i in self.memory.working.get(cid, [])
+                ],
+                "episodic": [
+                    self.memory.records[i].model_dump()
+                    for i in self.memory.episodic.get(cid, [])[-20:]
+                ],
+                "beliefs": [
+                    self.memory.records[i].model_dump() for i in self.memory.semantic.get(cid, [])
+                ],
+            },
             "recent_events": [e.model_dump() for e in involved][-recent:],
             "messages": [m.model_dump() for m in talk][-15:],
             "offers": [o.model_dump() for o in trades][-10:],
@@ -794,8 +806,10 @@ class VillageEngine:
         using_tool = c.activity.use_tool and c.equipped_tool_uses > 0
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
+        conditions = 1.0
         if c.occupation == "farmer":
-            amount = self._yield(r.farm_yield + bonus, hungry, food_multiplier(v.environment))
+            conditions = food_multiplier(v.environment)
+            amount = self._yield(r.farm_yield + bonus, hungry, conditions)
             c.inventory["food"] += amount
             delta = {"food": amount}
         elif c.occupation == "lumberjack":
@@ -811,6 +825,8 @@ class VillageEngine:
         made = ", ".join(f"{n:+d} {item}" for item, n in delta.items())
         note = " (tool used)" if using_tool else ""
         note += " (hungry: output halved)" if hungry and c.occupation != "toolmaker" else ""
+        if c.occupation == "farmer" and conditions != 1.0:
+            note += f" (conditions: output x{conditions:g})"
         self._log("work_completed", c.id, f"{c.name} finished work: {made}{note}.", **delta)
         if using_tool:
             c.equipped_tool_uses -= 1

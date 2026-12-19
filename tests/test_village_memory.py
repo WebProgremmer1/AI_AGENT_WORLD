@@ -172,3 +172,21 @@ def test_replayed_event_creates_no_duplicate_memory():
     count = len(e.memory.of("arthur"))
     assert e.memory.record_event(gift, e.village) == []
     assert len(e.memory.of("arthur")) == count
+
+
+def test_mock_belief_wording_uses_singular_units():
+    from civilization.village.memory import MemoryRecord
+
+    trade = MemoryRecord(
+        memory_id="mem-1",
+        agent_id="emma",
+        kind="episodic",
+        content="I traded 3 food to Oliver for 1 tool.",
+        created_tick=5,
+        salience=0.7,
+        provenance="personally_observed",
+        details={"event_type": "trade_accepted", "gave_food": 3, "got_tools": 1},
+    )
+    ctx = ReflectionContext(citizen_id="emma", name="Emma", day=0, memories=[trade])
+    (belief,) = mock_reflect(ctx)
+    assert belief.content == "I traded 3 food for 1 tool recently: about 3.0 food per tool."

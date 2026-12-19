@@ -15,6 +15,7 @@ from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
 from civilization.village.runner import VillageRunner
 from civilization.village.saves import list_saves, read_save, write_save
+from civilization.village.world_events import EventRequest
 
 STATIC_DIR = Path(str(resources.files("civilization.village").joinpath("static")))
 
@@ -74,6 +75,16 @@ def create_village_app(
     def metrics() -> dict:
         with runner.lock:
             return village_metrics(runner.engine)
+
+    @app.post("/api/environment")
+    def trigger_event(request: EventRequest) -> dict:
+        """The experiment panel: change conditions. It never tells a citizen what to do."""
+        try:
+            with runner.lock:
+                event = runner.engine.schedule_event(request)
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
+        return {"event": event.model_dump()}
 
     @app.post("/api/save")
     def save(request: SaveRequest) -> dict:

@@ -36,6 +36,7 @@ def test_drought_halves_farm_output_then_restores():
     e.run(4)  # the drought starts at tick 1; the first work completes at tick 4
     assert events_of(e, "environment_started")
     assert last_work(e, "emma").data["food"] == 1  # floor(3 * 0.5)
+    assert "(conditions: output x0.5)" in last_work(e, "emma").message
     e.run(e.village.rules.ticks_per_day)
     assert events_of(e, "environment_ended")
     assert e.village.environment[0].status == "ended"
@@ -297,3 +298,34 @@ def test_metrics_endpoint():
         "totals",
         "relationship_changes",
     }
+
+
+# --- experiment panel API ---------------------------------------------------------
+
+
+def test_trigger_event_endpoint():
+    with TestClient(create_village_app()) as client:
+        r = client.post("/api/environment", json={"type": "drought", "duration_days": 2})
+        assert r.status_code == 200
+        assert r.json()["event"]["type"] == "drought"
+        client.post("/api/step")
+        snap = client.get("/api/snapshot").json()
+        assert [e["type"] for e in snap["active_events"]] == ["drought"]
+
+
+def test_trigger_event_rejects_bad_request():
+    with TestClient(create_village_app()) as client:
+        bad = {"type": "harvest", "severity": "severe"}
+        assert client.post("/api/environment", json=bad).status_code == 422
+        assert client.post("/api/environment", json={"type": "flood"}).status_code == 422
+        too_long = {"type": "drought", "duration_days": 30}
+        assert client.post("/api/environment", json=too_long).status_code == 422
+
+
+def test_inspector_shows_memories_with_sources():
+    e = traded()
+    memories = e.citizen_details("emma")["memories"]
+    assert set(memories) == {"working", "episodic", "beliefs"}
+    trade = memories["episodic"][-1]
+    assert trade["content"] == "I traded 2 food to Arthur for 1 wood."
+    assert trade["source_event_ids"]
