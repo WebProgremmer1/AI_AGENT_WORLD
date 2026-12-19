@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from civilization.village import board, conflict, frontier
+from civilization.village import board, conflict, frontier, illness, winter
 from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.events import Event, hidden_in_feed
@@ -26,6 +26,10 @@ STATIC_DIR = Path(str(resources.files("civilization.village").joinpath("static")
 
 
 RECENT_PER_GROUP = 10
+
+
+class SickTravelerRequest(BaseModel):
+    settlement: str | None = None
 
 
 def _row(e: Event) -> dict:
@@ -151,6 +155,29 @@ def create_village_app(
             except ValueError as err:
                 raise HTTPException(422, str(err)) from err
             return site.model_dump()
+
+    @app.get("/api/survival")
+    def survival() -> dict:
+        """Winter, food and health, as the observer sees it (docs/survival.md)."""
+        with runner.lock:
+            engine = runner.engine
+            if engine.village.rules.survival is None:
+                return {"enabled": False}
+            return winter.observer_view(engine)
+
+    @app.post("/api/survival/sick-traveler")
+    def sick_traveler(request: SickTravelerRequest) -> dict:
+        """The experiment panel: a traveler with a fever passes through. It changes
+        conditions only; whoever catches it does not know yet."""
+        with runner.lock:
+            engine = runner.engine
+            if engine.village.rules.survival is None:
+                raise HTTPException(422, "This village has no winter or illness rules.")
+            try:
+                caught = illness.sick_traveler(engine, request.settlement)
+            except ValueError as err:
+                raise HTTPException(422, str(err)) from err
+            return {"caught": caught}
 
     @app.get("/api/clans/perspective/{citizen_id}")
     def clan_perspective(citizen_id: str) -> dict:

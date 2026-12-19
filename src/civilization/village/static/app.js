@@ -736,6 +736,7 @@ async function renderInspector() {
     row("Health", `Hurt by the weather; better by day ${day}`);
   }
   if (c.wealthy_merchant) row("Visitor", "Wealthy merchant");
+  if (c.survival && typeof survivalRows === "function") survivalRows(c, row);
   if (c.first_contact) {
     if (!card) row("Village", c.first_contact.settlement);
     const contacts = c.first_contact.known_visitors.map(citizenName);
@@ -983,15 +984,26 @@ const CRIME = new Set(["food_stolen", "food_missing_noticed", "accused", "admitt
   "ruling_announced", "complaint_unheard"]);
 const CLAN = new Set(["changed_sides", "invited", "invitation_declined", "help_requested",
   "help_given", "help_refused"]);
+// Winter, food and health (survival villages).
+const SURVIVAL = new Set(["season", "season_warning", "house_cold", "house_warm", "firewood_short",
+  "repair_done", "insulate_done", "food_spoiled", "food_at_risk", "food_preserved", "ration_policy",
+  "ration_objected", "ration_withheld", "stash_hidden", "stash_found", "store_shared", "food_kept",
+  "shelter_given", "shelter_refused", "shelter_left", "cold_changed", "too_weak", "infected",
+  "sick_traveler", "fell_ill", "house_outbreak", "isolation_choice", "recovering", "recovered",
+  "treatment_chosen", "treated", "cared_for", "medicine_made", "medicine_out", "winter_plan",
+  "plan_disagreed", "task_abandoned", "treatment_unneeded"]);
 // Everyday comings and goings: kept out of the feed unless "Everything" is picked.
 const ROUTINE = new Set(["work_started", "work_completed", "move_started", "arrived", "daily_meal",
   "rested", "rest_started", "consumed", "pantry_meal", "ration_drawn", "food_deposited", "reflected",
-  "regrowth", "new_day", "rejected", "contract_pending", "contract_active"]);
+  "regrowth", "new_day", "rejected", "contract_pending", "contract_active", "house_heated",
+  "firewood_stacked", "preserve_started", "repair_started", "insulate_started", "care_started",
+  "treatment_started", "medicine_started", "wood_gathered", "chill"]);
 
 // What a feed line is about, for its colour and the feed filter.
 function feedTopic(e) {
   if (CRIME.has(e.type)) return "crime";
   if (CLAN.has(e.type) || e.type.startsWith("clan_")) return "clan";
+  if (SURVIVAL.has(e.type)) return "survival";
   if (ENV.has(e.type)) return "env";
   if (TRADE.has(e.type) || OFFER.has(e.type)) return "trade";
   if (ROUTINE.has(e.type)) return "routine";

@@ -10,6 +10,11 @@ Two light reactions make shocks visible without a model (spec M3, labelled "(scr
 it counters an offer for less when giving what's asked would leave it short, and it stops
 proposing for the rest of the day to someone who let its last two offers expire. Both depend
 only on its own stock and history, never on personality or on which event is happening.
+
+In a survival village (docs/survival.md) it also does winter chores by need: warming up,
+resting while ill, the healer's rounds, then (in autumn and winter) repairs, firewood,
+insulation and preserving, in the order its clan's winter plan puts first. Personality
+enters through the dilemmas (the plan, rationing, hidden food, shelter, isolation, triage).
 """
 
 import math
@@ -18,9 +23,11 @@ from typing import Protocol
 from civilization.village.actions import (
     AcceptTrade,
     AnswerContract,
+    AnyAction,
     AskForHelp,
     Build,
     CancelTrade,
+    Care,
     Consume,
     ContactResponse,
     Contribute,
@@ -31,15 +38,21 @@ from civilization.village.actions import (
     DrawRation,
     GatherWood,
     GiveGift,
+    InsulateHome,
     MoveTo,
+    PrepareMedicine,
+    Preserve,
     ProposeContract,
     ProposeTrade,
     Quarry,
     RejectTrade,
     Repair,
+    RepairHome,
     Rest,
     SendMessage,
+    StockFirewood,
     Train,
+    Treat,
     Vote,
     Wait,
     Work,
@@ -67,6 +80,7 @@ class RoutinePolicy:
         self.skip_until_day: dict[str, int] = {}  # partner -> don't propose before this day
         self.shared_day = -1
         self.seen_event_id = 0
+        self.cared_day: dict[str, int] = {}  # patient -> day I last looked after them
 
     STATE = (
         "forest_empty_on_day",
@@ -75,6 +89,7 @@ class RoutinePolicy:
         "skip_until_day",
         "shared_day",
         "seen_event_id",
+        "cared_day",
     )
 
     def state(self) -> dict:
@@ -133,6 +148,8 @@ class RoutinePolicy:
             return group_move
         if plea := self._ask_for_help(obs):
             return plea
+        if chore := self._survival(obs):
+            return chore
         if me.needs.energy < rules.min_work_energy + rules.work_energy_cost:
             if obs.location != me.home:
                 return Decision(action=MoveTo(destination_id=me.home), summary="Tired; going home.")
@@ -328,6 +345,7 @@ class RoutinePolicy:
             and group.store_food > 0
             and me.drawn_today < group.ration_per_day
             and group.barred.get(me.id, 0) <= obs.tick
+            and not (obs.survival and obs.survival["ration_block"])
         ):
             if not at_store:
                 return Decision(
@@ -335,6 +353,152 @@ class RoutinePolicy:
                     summary="(scripted) Going to our store for a ration.",
                 )
             return Decision(action=DrawRation(), summary="(scripted) Drawing my ration.")
+
+    def _survival(self, obs: Observation) -> Decision | None:
+        """Winter chores, by need (see the module docstring)."""
+        sv = obs.survival
+        if not sv:
+            return None
+        me, rules = obs.me, obs.rules
+        shelter = sv["shelter"]
+        bed = shelter["id"] if shelter else me.home
+
+        def at(place: str, action: AnyAction, summary: str) -> Decision:
+            if obs.location != place:
+                return Decision(action=MoveTo(destination_id=place), summary=summary)
+            return Decision(action=action, summary=summary)
+
+        rest = Rest(duration=min(rules.max_duration, 10))
+        if sv["cold_band"] in ("very cold", "freezing") and (
+            obs.location != bed or (shelter and shelter["warmth"] != "cold")
+        ):
+            return at(bed, rest, f"(scripted) I'm {sv['cold_band']}; warming up indoors.")
+        if sv["work_block"] and sv["work_block"] != "too weak to work":
+            return at(bed, rest, f"(scripted) Resting at home: {sv['work_block']}.")
+        if sv["health"] < 40:
+            return at(bed, rest, "(scripted) Too weak to work; resting.")
+        if sv["healer"] and (rounds := self._healer(obs, sv)):
+            return rounds
+        if care := self._care(obs, sv):
+            return care
+        if sv["fresh_spoiling_soon"] and me.count("wood") >= sv["costs"]["preserve_wood"]:
+            food = min(sv["costs"]["preserve_batch"], me.count("food"))
+            if food:
+                return at(bed, Preserve(food=food), "(scripted) Preserving food before it spoils.")
+        prepare = sv["days_until_winter"] <= rules.survival.season_days if rules.survival else False
+        if not prepare or not shelter or me.needs.energy < rules.min_work_energy + 10:
+            return None
+        order = [sv["plan"] or sv["own_priority"], "repairs", "firewood", "preserve"]
+        for chore in dict.fromkeys(order):
+            if step := self._chore(obs, sv, chore):
+                return step
+        return None
+
+    def _chore(self, obs: Observation, sv: dict, chore: str) -> Decision | None:
+        me = obs.me
+        shelter, costs = sv["shelter"], sv["costs"]
+        bed = shelter["id"]
+        home_damaged = shelter["damaged"] and not shelter["guest"]
+
+        def at(place: str, action: AnyAction, summary: str) -> Decision:
+            if obs.location != place:
+                return Decision(action=MoveTo(destination_id=place), summary=summary)
+            return Decision(action=action, summary=summary)
+
+        if chore == "repairs" and home_damaged:
+            if me.count("wood") >= costs["repair_wood"]:
+                return at(bed, RepairHome(house_id=bed), "(scripted) Mending my house for winter.")
+            return self._fetch_wood(obs, "(scripted) Getting wood to mend my house.")
+        if chore == "firewood":
+            short = shelter["target_woodpile"] - shelter["woodpile"]
+            if short <= 0 or home_damaged:
+                if not home_damaged and shelter["insulation"] < shelter["max_insulation"]:
+                    if me.count("wood") >= costs["insulate_wood"]:
+                        return at(
+                            bed, InsulateHome(house_id=bed), "(scripted) Insulating my house."
+                        )
+                return None
+            if me.count("wood"):
+                keep = 0 if obs.jobs[me.occupation].product != "tools" else 1
+                wood = min(20, max(1, me.count("wood") - keep), short)
+                return at(bed, StockFirewood(wood=wood), "(scripted) Stacking firewood for winter.")
+            return self._fetch_wood(obs, "(scripted) Fetching firewood for winter.")
+        if chore == "preserve":
+            spare = me.count("food") - 2
+            if spare > 0 and me.count("wood") >= costs["preserve_wood"]:
+                food = min(costs["preserve_batch"], spare)
+                return at(bed, Preserve(food=food), "(scripted) Smoking food to keep for winter.")
+        return None
+
+    def _fetch_wood(self, obs: Observation, summary: str) -> Decision | None:
+        forest = obs.building_forest
+        if not forest:
+            return None
+        if obs.rules.forest_limit and obs.me.harvested_today >= obs.rules.forest_limit:
+            return None
+        if obs.location != forest:
+            if self.forest_empty_on_day == obs.day:
+                return None
+            return Decision(action=MoveTo(destination_id=forest), summary=summary)
+        if obs.available.get("gather_wood") != "ready":
+            return None
+        return Decision(action=GatherWood(), summary=summary)
+
+    def _healer(self, obs: Observation, sv: dict) -> Decision | None:
+        patient = sv["assigned_patient"] or (sv["untreated"][0] if sv["untreated"] else None)
+        if patient and sv["medicine"]:
+            return self._visit(
+                obs, patient, Treat(patient_id=patient), "(scripted) Treating a patient."
+            )
+        if sv["herbs"] and sv["medicine"] < (3 if sv["season"] == "autumn" else 1):
+            forest = obs.building_forest
+            if forest:
+                if obs.location != forest:
+                    return Decision(
+                        action=MoveTo(destination_id=forest),
+                        summary="(scripted) Gathering herbs for medicine.",
+                    )
+                return Decision(action=PrepareMedicine(), summary="(scripted) Preparing medicine.")
+        return None
+
+    def _care(self, obs: Observation, sv: dict) -> Decision | None:
+        """Look after a sick housemate once a day (the healer does rounds for everyone)."""
+        shelter = sv["shelter"]
+        if not shelter:
+            return None
+        housemates = {
+            p.id for p in obs.citizens if p.location == shelter["id"] and p.activity == "resting"
+        }
+        targets = (
+            sv["visibly_sick"]
+            if sv["healer"]
+            else [p for p in sv["visibly_sick"] if p in housemates]
+        )
+        for patient in targets:
+            if self.cared_day.get(patient) == obs.day:
+                continue
+            visit = self._visit(
+                obs,
+                patient,
+                Care(patient_id=patient),
+                "(scripted) Looking after someone who is sick.",
+            )
+            if visit and isinstance(visit.action, Care):
+                self.cared_day[patient] = obs.day
+            if visit:
+                return visit
+        return None
+
+    @staticmethod
+    def _visit(obs: Observation, patient: str, action: AnyAction, summary: str) -> Decision | None:
+        them = next((p for p in obs.citizens if p.id == patient), None)
+        if them is None:
+            return None
+        if them.distance <= obs.rules.trade_distance:
+            return Decision(action=action, summary=summary)
+        if them.location:
+            return Decision(action=MoveTo(destination_id=them.location), summary=summary)
+        return None
 
     def _contact(self, obs: Observation) -> Decision | None:
         context = obs.first_contact

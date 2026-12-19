@@ -15,7 +15,22 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-DilemmaKind = Literal["help", "theft", "report", "response", "ruling", "recruit", "join"]
+DilemmaKind = Literal[
+    "help",
+    "theft",
+    "report",
+    "response",
+    "ruling",
+    "recruit",
+    "join",
+    # survival villages (docs/survival.md)
+    "shelter",
+    "ration",
+    "stash",
+    "isolate",
+    "treat",
+    "winter_plan",
+]
 
 
 class Option(BaseModel):

@@ -246,7 +246,9 @@ def develop(engine: "VillageEngine") -> None:
 
 
 def forest_for(village: "Village", cid: str) -> str | None:
-    if not village.frontier:
+    """The forest where a villager may gather wood by hand: for building on a frontier, and
+    for firewood and repairs in a survival village."""
+    if not village.frontier and village.rules.survival is None:
         return None
     world = village.first_contact
     return next(
@@ -289,6 +291,7 @@ def gather(engine: "VillageEngine", citizen: "Citizen") -> None:
     engine._log(
         "wood_gathered",
         citizen.id,
-        f"{citizen.name} gathered {amount} wood for construction.",
+        f"{citizen.name} gathered {amount} wood"
+        + (" for construction." if village.frontier else "."),
         wood=amount,
     )

@@ -62,6 +62,27 @@ def label(rel: Relationship) -> str:
     return "stranger"
 
 
+# Survival events (docs/survival.md): (who feels it, toward whom, dimension, change, reason).
+# Each reaches only the two villagers the event names: nobody else's opinion changes.
+SURVIVAL_REACTIONS: dict[str, tuple[tuple[str, str, Dimension, int, str], ...]] = {
+    "shelter_given": (
+        ("target", "actor", "affinity", 8, "{actor} took me in out of the cold"),
+        ("target", "actor", "trust", 3, "{actor} took me in out of the cold"),
+    ),
+    "shelter_refused": (
+        ("target", "actor", "affinity", -4, "{actor} would not take me in from the cold"),
+    ),
+    "stash_found": (("actor", "target", "trust", -8, "I found food {target} had hidden"),),
+    "treated": (
+        ("target", "actor", "affinity", 8, "{actor} treated my fever"),
+        ("target", "actor", "trust", 4, "{actor} treated my fever"),
+    ),
+    "cared_for": (("target", "actor", "affinity", 6, "{actor} looked after me while I was sick"),),
+    "ration_objected": (("actor", "target", "affinity", -3, "{target} cut our rations"),),
+    "store_shared": (("target", "actor", "trust", 3, "{actor} handed food to our store"),),
+}
+
+
 class RelationshipBook(BaseModel):
     edges: dict[str, Relationship] = {}  # "source->target"
     processed: set[str] = set()  # "event_id:source->target:dimension"
@@ -184,6 +205,15 @@ class RelationshipBook(BaseModel):
                 name = village.citizens[event.actor].name
                 reason = f"{name} {'kept' if kept else 'broke'} agreement {contract.id}"
                 planned.append((event.target, event.actor, "trust", delta, reason))
+        if event.actor and event.target and event.actor in village.citizens:
+            for who, other, dim, delta, text in SURVIVAL_REACTIONS.get(event.type, ()):
+                names = {
+                    "actor": village.citizens[event.actor].name,
+                    "target": village.citizens[event.target].name,
+                }
+                source = event.actor if who == "actor" else event.target
+                target = event.target if other == "target" else event.actor
+                planned.append((source, target, dim, delta, text.format(**names)))
         changes = []
         for source, target, dim, delta, reason in planned:
             key = f"{event.id}:{source}->{target}:{dim}"

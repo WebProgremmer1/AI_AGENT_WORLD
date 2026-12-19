@@ -127,13 +127,17 @@ def turn_prompt(obs: Observation) -> str:
     if r.forest_limit:
         lines.append(f"Your forest allowance today: {r.forest_limit - me.harvested_today} left.")
     lines.append("Local checks: " + ", ".join(f"{k} — {v}" for k, v in obs.available.items()))
-    if obs.building_forest:
+    if obs.building_forest and obs.construction:
         lines.append(f"Gather construction wood at {obs.building_forest} before building.")
+    elif obs.building_forest:
+        lines.append(f"You can gather wood by hand at {obs.building_forest}.")
     if obs.construction:
         lines.append(
             f"Surveyed projects and wood costs: {obs.construction}. "
             "Use build at the site. A farm must be built before planting and harvesting."
         )
+    if obs.survival:
+        lines.extend(survival_lines(obs.survival))
     if obs.first_contact:
         lines.append(f"Your knowledge of the settlements: {obs.first_contact}")
     if obs.clan_knowledge:
@@ -306,3 +310,64 @@ def dilemma_prompt(d: Dilemma) -> str:
     lines += [f"- {o.id}: {o.text}" for o in d.options]
     lines += ["", "Call choose with the id of one option and a one-line reason."]
     return "\n".join(lines)
+
+
+def survival_lines(sv: dict) -> list[str]:
+    """What a villager knows about winter, food and health, as prompt lines."""
+    lines = [
+        f"Season: {sv['season']}, {sv['temperature']}°C outside"
+        + (f"; winter in {sv['days_until_winter']} days." if sv["days_until_winter"] else "."),
+        f"Village preparation: {sv['readiness']}. " + " ".join(sv["problems"]),
+        f"Your body: health {sv['health']}/100, cold {sv['cold']}/100 ({sv['cold_band']})"
+        + (f"; you can't work: {sv['work_block']}" if sv["work_block"] else "")
+        + ".",
+    ]
+    h = sv["shelter"]
+    if h:
+        lines.append(
+            f"You sleep at {h['id']}{' as a guest' if h['guest'] else ''}: "
+            f"{h['warmth']} ({h['indoor']}°C inside), condition {h['condition']}/100"
+            + (" (damaged: loses heat)" if h["damaged"] else "")
+            + f", insulation {h['insulation']}/{h['max_insulation']}, "
+            f"{h['woodpile']} firewood stacked; it burns about {h['winter_wood_per_day']} a "
+            f"winter day (aim for {h['target_woodpile']})."
+        )
+    c = sv["costs"]
+    lines.append(
+        f"Repair costs {c['repair_wood']} wood, insulating {c['insulate_wood']} wood, "
+        f"preserving up to {c['preserve_batch']} food uses {c['preserve_wood']} wood."
+    )
+    food = f"You hold {sv['preserved']} preserved food"
+    if sv["fresh_spoiling_soon"]:
+        food += f"; {sv['fresh_spoiling_soon']} of your fresh food spoils by tomorrow"
+    if sv["my_stash"]:
+        food += f"; {sv['my_stash']} food you hid at home (only you know)"
+    lines.append(food + ".")
+    if sv["ration_policy"] != "normal":
+        lines.append(
+            f"Your clan is rationing ({sv['ration_policy']})"
+            + (f": {sv['ration_block']}." if sv["ration_block"] else ".")
+        )
+    if sv["plan"]:
+        lines.append(f"Your clan leader asked everyone to put {sv['plan']} first before winter.")
+    if sv["illness"]:
+        i = sv["illness"]
+        lines.append(
+            f"You have a fever: {i['state']}, {i['severity']}"
+            + (", treated" if i["treated"] else "")
+            + "."
+        )
+    if sv["visibly_sick"]:
+        lines.append(
+            "Visibly sick near you: "
+            + ", ".join(sv["visibly_sick"])
+            + (f" (not yet treated: {', '.join(sv['untreated'])})" if sv["untreated"] else "")
+            + "."
+        )
+    if sv["healer"]:
+        lines.append(
+            f"You are the healer, with {sv['medicine']} medicine"
+            + ("" if sv["herbs"] else "; no herbs grow in winter")
+            + "."
+        )
+    return lines

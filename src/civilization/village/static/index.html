@@ -53,6 +53,7 @@
       <nav class="panel-tabs" role="tablist" aria-label="Dashboard">
         <button type="button" role="tab" id="tab-clans" aria-controls="panel-clans" data-panel="clans">Clans</button>
         <button type="button" role="tab" id="tab-relations" aria-controls="panel-relations" data-panel="relations">Relationships</button>
+        <button type="button" role="tab" id="tab-survival" aria-controls="panel-survival" data-panel="survival">Winter &amp; health</button>
         <button type="button" role="tab" id="tab-people" aria-controls="panel-people" data-panel="people">Villagers</button>
         <button type="button" role="tab" id="tab-events" aria-controls="panel-events" data-panel="events">Make something happen</button>
         <button type="button" role="tab" id="tab-saves" aria-controls="panel-saves" data-panel="saves">Saves</button>
@@ -176,6 +177,33 @@
         </div>
       </section>
 
+      <!-- Winter & health: preparation, food and illness (survival villages) -->
+      <section id="panel-survival" class="panel" role="tabpanel" aria-labelledby="tab-survival" hidden>
+        <p class="lead">How ready the village is for winter, how long the food lasts, and who is sick. You see everything; the villagers know only what they have seen or been told.</p>
+        <div id="sv-off" class="hint" hidden>This village has no seasons, firewood or illness. Start it with <code>--village winter</code> or <code>--village first_contact_winter</code> to try them.</div>
+        <div id="sv-body">
+          <p id="sv-season" class="sv-season" aria-live="polite"></p>
+          <div id="sv-settlements"></div>
+          <h3>Houses</h3>
+          <p class="hint">A house in poor repair loses heat and burns more wood. Insulation saves wood. Each cold morning a house burns firewood from its own pile.</p>
+          <div class="sv-table-wrap"><table id="sv-houses" class="sv-table"></table></div>
+          <h3>Food and rationing</h3>
+          <p class="hint">Fresh food spoils after <span id="sv-shelf">a few</span> days. Smoked food keeps for weeks. Clan leaders decide whether to cut rations.</p>
+          <ul id="sv-rations" class="sv-list"></ul>
+          <h4>Hidden food</h4>
+          <p class="hint">Only you can see this list. Other villagers learn of hidden food only if they stumble on it.</p>
+          <ul id="sv-stashes" class="sv-list"></ul>
+          <h3>Illness</h3>
+          <p class="hint">A fever spreads only between people: sharing a house, or standing close to someone sick. Cold and hunger make it easier to catch and slower to shake off. The healer’s medicine helps; it is no cure.</p>
+          <ul id="sv-healers" class="sv-list"></ul>
+          <ul id="sv-illness" class="sv-list"></ul>
+          <div class="exp-row">
+            <button type="button" id="sv-traveler">A sick traveler passes through</button>
+            <span id="sv-status" class="exp-status" role="status"></span>
+          </div>
+        </div>
+      </section>
+
       <!-- Villagers: everyone and what they are doing now -->
       <section id="panel-people" class="panel" role="tabpanel" aria-labelledby="tab-people" hidden>
         <p class="lead">Everyone in the village and what they are doing. Select a name to see them on the right.</p>
@@ -296,6 +324,7 @@
           <button type="button" data-feed="clan" aria-pressed="false">Clans</button>
           <button type="button" data-feed="trade" aria-pressed="false">Trade</button>
           <button type="button" data-feed="env" aria-pressed="false">Weather</button>
+          <button type="button" data-feed="survival" aria-pressed="false" class="survival-only" hidden>Winter &amp; health</button>
           <button type="button" data-feed="everything" aria-pressed="false">Everything</button>
         </div>
         <ol id="feed" class="feed" aria-live="polite"></ol>
@@ -309,5 +338,6 @@
   <script src="/static/experiments.js"></script>
   <script src="/static/dashboard.js"></script>
   <script src="/static/relationships.js"></script>
+  <script src="/static/survival.js"></script>
 </body>
 </html>

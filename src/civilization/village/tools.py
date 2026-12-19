@@ -191,6 +191,49 @@ BUILD_TOOL = _tool(
 )
 
 
+SURVIVAL_TOOLS = [
+    _tool(
+        "stock_firewood",
+        "Stack wood you carry on the woodpile of the house you sleep in. Houses burn it each "
+        "cold morning to keep warm. Stand at that house's door.",
+        wood=_integer("Wood to stack, 1 to 20."),
+    ),
+    _tool(
+        "repair_home",
+        "Mend a house in poor repair at its door. A damaged house loses heat and burns more "
+        "wood. Uses wood from your inventory; takes a few ticks.",
+        house_id=_string("Id of the house."),
+    ),
+    _tool(
+        "insulate_home",
+        "Insulate a house in good repair at its door so it needs less firewood. Uses wood.",
+        house_id=_string("Id of the house."),
+    ),
+    _tool(
+        "preserve",
+        "Smoke fresh food over the fire at the house you sleep in. Preserved food keeps far "
+        "longer. Uses 1 wood per batch.",
+        food=_integer("Fresh food to preserve, 1 to 4."),
+    ),
+    _tool(
+        "prepare_medicine",
+        "Healers only: gather herbs at your settlement's forest and prepare 1 medicine. "
+        "No herbs grow in winter.",
+    ),
+    _tool(
+        "treat",
+        "Healers only: use 1 medicine to treat a sick villager next to you.",
+        patient_id=_string("Citizen id."),
+    ),
+    _tool(
+        "care",
+        "Sit with a sick villager next to you. You bring them a meal if they have no food "
+        "and you have some.",
+        patient_id=_string("Citizen id."),
+    ),
+]
+
+
 CONTACT_RESPONSE_TOOL = _tool(
     "contact_response",
     "Respond to a nearby visitor, or tell nearby neighbours about a visitor you encountered.",

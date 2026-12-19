@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from civilization.village import provisions
 from civilization.village.actions import AskForHelp, Deposit, DrawRation
 from civilization.village.dilemmas import Dilemma, Option
 from civilization.village.model import Citizen, Group, HelpRequest, Village
@@ -30,6 +31,8 @@ def validate(engine: "VillageEngine", c: Citizen, a: GroupAction) -> str | None:
         return "you are barred from the store"
     if c.drawn_today >= group.ration_per_day:
         return "already drew today"
+    if v.rules.survival is not None and (blocked := provisions.ration_block(v, c, group)):
+        return blocked
     if group.store_food < 1:
         return "the store is empty"
     return None
@@ -56,6 +59,8 @@ def apply(engine: "VillageEngine", c: Citizen, a: GroupAction, why: str) -> None
         group.store_food -= 1
         c.inventory["food"] = c.count("food") + 1
         c.drawn_today += 1
+        if engine.village.rules.survival is not None:
+            provisions.note_draw(engine.village, c)
         engine._log(
             "ration_drawn",
             c.id,
@@ -329,6 +334,7 @@ def may_draw(v: Village, c: Citizen, group: Group) -> bool:
         c.id in group.members
         and group.barred.get(c.id, 0) <= v.tick
         and c.drawn_today < group.ration_per_day
+        and (v.rules.survival is None or provisions.ration_block(v, c, group) is None)
     )
 
 

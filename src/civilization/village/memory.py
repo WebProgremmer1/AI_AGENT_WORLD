@@ -35,6 +35,14 @@ SALIENCE: dict[str, float] = {
     "contract_active": 0.8,
     "trained": 0.7,
     "gift_given": 0.85,
+    "shelter_given": 0.85,
+    "shelter_refused": 0.8,
+    "stash_found": 0.9,
+    "treated": 0.85,
+    "cared_for": 0.8,
+    "fell_ill": 0.75,
+    "ration_policy": 0.7,
+    "ration_objected": 0.6,
     "trade_accepted": 0.7,
     "trade_rejected": 0.55,
     "trade_countered": 0.55,
@@ -65,6 +73,12 @@ SALIENCE: dict[str, float] = {
 # Events nobody needs to remember: movement, waiting, bookkeeping.
 NOT_REMEMBERED = {
     "food_missing_noticed",  # the leader's discovery is a witness memory
+    "infected",  # nobody, the villager included, knows a fever is incubating
+    "house_heated",  # routine, every cold morning
+    "chill",
+    "preserve_started",
+    "repair_started",
+    "insulate_started",
     "dilemma_posed",
     "dilemma_answered",
     "dilemma_expired",
@@ -92,6 +106,8 @@ PUBLIC = {
     "sharing_custom",
     "ruling_announced",  # a claim everyone hears; the theft itself stays hidden
     "changed_sides",  # everyone learns that it happened, not why
+    "season_warning",  # the weather and the coming winter are plain to all
+    "season",
 }
 JUSTICE = {"accused", "admitted", "denied", "ruling_announced", "complaint_unheard"}
 

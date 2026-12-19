@@ -151,7 +151,7 @@ def test_member_with_ration_left_gets_no_theft_dilemma():
 
 
 def test_theft_moves_food_and_is_hidden():
-    assert HIDDEN_EVENT_TYPES == {"food_stolen"}
+    assert HIDDEN_EVENT_TYPES == {"food_stolen", "stash_hidden", "infected"}
     e = v4(oliver=Answers("take"))
     e.village.groups["emma_table"].store_food = 5
     oliver = hungry(e)

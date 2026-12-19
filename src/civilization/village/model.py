@@ -20,13 +20,15 @@ from civilization.village.dilemmas import Dilemma
 from civilization.village.first_contact import PASS, FirstContact
 from civilization.village.frontier import Frontier
 from civilization.village.hazards import WeatherHazards
+from civilization.village.survival import SurvivalRules, SurvivalState
 from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
 ITEMS: tuple[str, ...] = ("food", "wood", "tools")
 
 
-RESOURCES = (*ITEMS, "stone")
+# Held only when nonzero: stone from the quarry; preserved food and medicine (survival).
+RESOURCES = (*ITEMS, "stone", "preserved", "medicine")
 
 
 def _remainder(value: object) -> Fraction:
@@ -70,6 +72,8 @@ class Rules(BaseModel):
     forest_limit: int | None = Field(None, ge=1)  # per citizen, per day
     scripted_contracts: bool = False
     council: bool = False
+    # Winter, food spoilage and illness (docs/survival.md); None keeps them off.
+    survival: SurvivalRules | None = Field(None, exclude_if=lambda value: value is None)
     broken_promise_trust: int = -12
     # relationships (M3): applied once per resolved event, clamped to -100..100
     gift_affinity: int = 10  # the recipient's affinity toward the giver
@@ -119,9 +123,11 @@ class Items(BaseModel, extra="forbid", strict=True):
     tools: int = Field(0, ge=0)
 
     stone: int = Field(0, ge=0)
+    preserved: int = Field(0, ge=0, exclude_if=lambda n: n == 0)  # survival villages only
+    medicine: int = Field(0, ge=0, exclude_if=lambda n: n == 0)
 
     def total(self) -> int:
-        return self.food + self.wood + self.tools + self.stone
+        return self.food + self.wood + self.tools + self.stone + self.preserved + self.medicine
 
     def nonzero(self) -> dict[str, int]:
         return {k: v for k, v in self.model_dump().items() if v}
@@ -270,14 +276,17 @@ class Needs(BaseModel):
 
 
 class Activity(BaseModel):
-    type: Literal["idle", "thinking", "moving", "working", "training", "resting", "waiting"] = (
-        "idle"
-    )
+    type: Literal[
+        "idle", "thinking", "moving", "working", "training", "resting", "waiting", "tending"
+    ] = "idle"
     destination: str | None = None
     path: list[Tile] = []
     training_for: str | None = None
     remaining_ticks: int = 0
     use_tool: bool = False
+    # A survival task while tending (repair, insulate, preserve, medicine, treat, care).
+    task: str | None = Field(None, exclude_if=lambda value: value is None)
+    task_target: str | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class Citizen(BaseModel):
@@ -294,6 +303,9 @@ class Citizen(BaseModel):
     y: int = 0
     inventory: dict[str, int] = {}
     needs: Needs = Needs()
+    # Survival only: health (100 = well) and cold exposure (0 = warm).
+    health: int = Field(100, ge=0, le=100, exclude_if=lambda value: value == 100)
+    cold: int = Field(0, ge=0, le=100, exclude_if=lambda value: value == 0)
     weather_injury_until: int = Field(0, ge=0, exclude_if=lambda tick: tick == 0)
     wealthy_merchant: bool = Field(False, exclude_if=lambda rich: not rich)
     equipped_tool_uses: int = 0
@@ -362,6 +374,7 @@ class Village(BaseModel):
     hazards: WeatherHazards | None = Field(None, exclude_if=lambda value: value is None)
     frontier: Frontier | None = Field(None, exclude_if=lambda value: value is None)
     first_contact: FirstContact | None = Field(None, exclude_if=lambda value: value is None)
+    survival: SurvivalState | None = Field(None, exclude_if=lambda value: value is None)
     woodlot_stock: int = 30
     messages: list[Message] = []
     offers: dict[str, TradeOffer] = {}
@@ -601,6 +614,12 @@ def load_village(source: str | Path | None = None) -> Village:
     None or "default" loads the bundled default village; a bare name matching a bundled
     village loads that one; anything else is read as a file path.
     """
+    if source in {"winter", "first_contact_winter"}:
+        village = load_village(
+            "first_contact" if source == "first_contact_winter" else "twenty_citizens"
+        )
+        village.rules.survival = SurvivalRules()
+        return village
     if source in {"frontier", "first_contact_frontier"}:
         from civilization.village.frontier import found
 

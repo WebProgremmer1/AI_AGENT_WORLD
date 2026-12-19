@@ -43,6 +43,7 @@ from civilization.village.tools import (
     CLAN_STATEMENT_TOOL,
     CONTACT_RESPONSE_TOOL,
     GATHER_WOOD_TOOL,
+    SURVIVAL_TOOLS,
     parse_decision,
 )
 
@@ -114,6 +115,8 @@ class VillageLLMPolicy:
             obs.first_contact["nearby_visitors"] or obs.first_contact["unshared_warnings"]
         ):
             extra_tools.append(CONTACT_RESPONSE_TOOL)
+        if obs.survival:
+            extra_tools.extend(SURVIVAL_TOOLS)
         action_tools = [*ACTION_TOOLS, *extra_tools]
         action_names = ACTION_TOOL_NAMES | {tool.name for tool in extra_tools}
         messages: list[Message] = [UserMessage(content=prompt)]

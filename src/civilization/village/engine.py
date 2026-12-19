@@ -28,10 +28,14 @@ from civilization.village import (
     frontier,
     groups,
     hazards,
+    illness,
     justice,
+    provisions,
     sides,
+    winter,
 )
 from civilization.village.actions import (
+    SURVIVAL_ACTIONS,
     AcceptTrade,
     AnyAction,
     Build,
@@ -142,6 +146,12 @@ class VillageEngine:
             ("report", justice.report_valid, justice.report_apply),
             ("response", justice.response_valid, justice.response_apply),
             ("ruling", justice.ruling_valid, justice.ruling_apply),
+            ("shelter", winter.shelter_valid, winter.shelter_apply),
+            ("winter_plan", winter.plan_valid, winter.plan_apply),
+            ("ration", provisions.ration_valid, provisions.ration_apply),
+            ("stash", provisions.stash_valid, provisions.stash_apply),
+            ("isolate", illness.isolate_valid, illness.isolate_apply),
+            ("treat", illness.treat_valid, illness.treat_apply),
         ):
             self.register(
                 kind,
@@ -167,6 +177,10 @@ class VillageEngine:
             self._advance(v.citizens[cid])
         first_contact.advance(self)
         hazards.advance(self)
+        survival = v.rules.survival is not None
+        if survival:
+            winter.tick(self)
+            illness.tick(self)
         if v.politics.dispute is not None:
             conflict.expire_control(self)
             conflict.share(self)
@@ -174,6 +188,8 @@ class VillageEngine:
         self._expire_offers()
         if v.tick % v.rules.ticks_per_day == 0:
             self._day_boundary(order)
+            if survival:
+                winter.morning(self)
             if society_rules(self.rules_version):
                 groups.expire_requests(self)
             conflict.daily(self)
@@ -184,6 +200,8 @@ class VillageEngine:
             if v.citizens[cid].activity.type in ("idle", "thinking"):
                 self._decide(v.citizens[cid])
         contracts.settle_due(self)
+        if survival:
+            provisions.reconcile(v)  # food that appeared this tick is today's
         return self.events[first_new:]
 
     def run(self, ticks: int) -> list[Event]:
@@ -386,7 +404,7 @@ class VillageEngine:
                 {
                     "gather_wood": self.validate(me, GatherWood()) or "ready",
                 }
-                if v.frontier
+                if v.frontier or v.rules.survival is not None
                 else {}
             ),
             tick=v.tick,
@@ -442,6 +460,7 @@ class VillageEngine:
                 if cid == k.proposer or (cid == k.recipient and v.tick > k.created_tick)
             ],
             my_offers=[o.model_copy(deep=True) for o in offers if o.proposer == cid],
+            survival=winter.observe(self, cid) if v.rules.survival is not None else None,
         )
 
     def model_calls(self) -> int:
@@ -496,6 +515,7 @@ class VillageEngine:
                 for b in v.buildings.values()
                 if b.kind == "workshop" and v.workshop_damaged(b.id)
             ],
+            "survival": winter.snapshot_view(self) if v.rules.survival else None,
             "open_offers": len(v.open_offers()),
             "buildings": [b.model_dump() for b in v.buildings.values()],
             "obstacles": [o.model_dump() for o in v.obstacles],
@@ -547,6 +567,7 @@ class VillageEngine:
             "location": here.id if here else None,
             "clan_knowledge": conflict.citizen_view(self, cid),
             "first_contact": first_contact.knowledge(self, cid),
+            "survival": winter.citizen_view(self, cid) if v.rules.survival else None,
             "relationships": relationships,
             "memories": {
                 "working": [
@@ -678,6 +699,8 @@ class VillageEngine:
             act.remaining_ticks -= 1
             if act.remaining_ticks <= 0:
                 self._become_idle(c)
+        elif act.type == "tending":
+            winter.advance_task(self, c)
         if society_rules(self.rules_version):
             groups.discover_losses(self, c)
             if c.activity.type == "idle":
@@ -719,6 +742,9 @@ class VillageEngine:
             c = v.citizens[cid]
             c.messages_sent_today = 0
             meal = r.daily_food + int(v.winter and not v.sheltered)
+            if r.survival is not None:
+                self._survival_meal(c, meal)
+                continue
             shortage = max(0, meal - c.count("food"))
             local = v.first_contact.local(cid) if v.first_contact else None
             if shortage and (local.pantry if local else v.pantry) >= shortage:
@@ -768,6 +794,59 @@ class VillageEngine:
                 wood=v.woodlot_stock - before,
             )
         self._log("new_day", None, f"Day {v.day} begins.")
+
+    def _survival_meal(self, c: Citizen, meal: int) -> None:
+        """The daily meal in a survival village: fresh food first, then preserved, then food
+        the villager hid at home; the public pantry covers a shortfall unless the villager's
+        clan is rationing and they have already had their share."""
+        v, r = self.village, self.village.rules
+        house = winter.state(v).houses.get(c.home)
+        hidden = house.stash.get(c.id, 0) if house else 0
+        shortage = max(0, meal - provisions.edible(c) - hidden)
+        local = v.first_contact.local(c.id) if v.first_contact else None
+        group = v.group_of(c.id)
+        blocked = provisions.ration_block(v, c, group) if group else None
+        if shortage and (local.pantry if local else v.pantry) >= shortage:
+            if blocked:
+                self._log(
+                    "ration_withheld",
+                    c.id,
+                    f"{c.name} got no public food today: {blocked}.",
+                    success=False,
+                )
+            else:
+                if local:
+                    local.pantry -= shortage
+                else:
+                    v.pantry -= shortage
+                c.inventory["food"] += shortage
+                if group:
+                    provisions.note_draw(v, c)
+                self._log(
+                    "pantry_meal", c.id, f"{c.name} received {shortage} public food.", food=shortage
+                )
+        fresh, kept, secret = provisions.eat(v, c, meal)
+        if fresh + kept + secret == meal:
+            c.needs.hunger = max(0, c.needs.hunger - r.hunger_step)
+            parts = [f"{n} {what}" for n, what in ((kept, "preserved"), (secret, "hidden")) if n]
+            note = f" ({', '.join(parts)})" if parts else ""
+            self._log(
+                "daily_meal",
+                c.id,
+                f"{c.name} ate the daily meal{note}.",
+                food=-fresh,
+                **({"preserved": -kept} if kept else {}),
+                **({"hidden": -secret, "private": 1} if secret else {}),
+            )
+        else:
+            v.fed_days = 0
+            c.needs.hunger = min(100, c.needs.hunger + r.hunger_step)
+            self._log(
+                "went_hungry",
+                c.id,
+                f"{c.name} had no food for the daily meal (hunger {c.needs.hunger}).",
+                success=False,
+            )
 
     # --- decisions --------------------------------------------------------------
 
@@ -1049,6 +1128,8 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, SURVIVAL_ACTIONS):
+            return winter.validate_action(self, c, action)
         if isinstance(action, GatherWood):
             return frontier.check_gather(v, c)
         if isinstance(action, Build):
@@ -1109,7 +1190,7 @@ class VillageEngine:
                 return f"has only {c.count('food')} food"
             return None
         if isinstance(action, Rest):
-            home = v.buildings[c.home]
+            home = v.buildings[winter.shelter_of(v, c.id) if r.survival else c.home]
             if c.tile != home.door:
                 return f"can only rest at {home.name}"
             if action.duration > r.max_duration:
@@ -1218,7 +1299,9 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, GatherWood):
+        if isinstance(action, SURVIVAL_ACTIONS):
+            winter.apply_action(self, c, action, why)
+        elif isinstance(action, GatherWood):
             frontier.gather(self, c)
         elif isinstance(action, Build):
             frontier.build(self, c, action.site)
@@ -1280,7 +1363,8 @@ class VillageEngine:
                 food=-action.amount,
             )
         elif isinstance(action, Rest):
-            act.type, act.destination, act.remaining_ticks = "resting", c.home, action.duration
+            place = winter.shelter_of(v, c.id) if r.survival else c.home
+            act.type, act.destination, act.remaining_ticks = "resting", place, action.duration
             self._log("rest_started", c.id, f"{c.name} lay down to rest.", summary=why)
         elif isinstance(action, Wait):
             act.type, act.destination, act.remaining_ticks = "waiting", None, action.duration
@@ -1444,7 +1528,12 @@ class VillageEngine:
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
         conditions = food_multiplier(v.environment) if job.product == "food" else 1.0
-        amount = self._food_output(c, job.amount + bonus, hungry and job.hunger_halves, conditions)
+        season = Fraction(1)
+        if r.survival is not None and job.product == "food":
+            season = winter.food_season_multiplier(v)
+        amount = self._food_output(
+            c, job.amount + bonus, hungry and job.hunger_halves, conditions, season
+        )
         if job.draws_from_forest:
             amount = min(amount, v.forest_stock(job.workplace))
             if r.forest_limit:
@@ -1458,6 +1547,8 @@ class VillageEngine:
         c.inventory[job.product] = c.count(job.product) + amount
         delta[job.product] = delta.get(job.product, 0) + amount
         cost = r.work_energy_cost + 5 * int(v.winter)
+        if r.survival is not None:
+            cost += winter.work_energy_extra(v, c)
         if job.product == "food" and self.rules_version >= 3:  # field work (a storm floods it)
             cost = math.ceil(cost * exact_multiplier(v.environment, "field_energy_multiplier"))
         c.needs.energy = max(0, c.needs.energy - cost)
@@ -1466,6 +1557,8 @@ class VillageEngine:
         note += " (hungry: output halved)" if hungry and job.hunger_halves else ""
         if job.product == "food" and conditions != 1.0:
             note += f" (conditions: output x{conditions:g})"
+        if season != 1:
+            note += " (winter: little grows)"
         self._log("work_completed", c.id, f"{c.name} finished work: {made}{note}.", **delta)
         if using_tool:
             c.equipped_tool_uses -= 1
@@ -1479,6 +1572,8 @@ class VillageEngine:
         v = self.village
         if c.weather_injury_until > v.tick:
             return "recovering from a weather injury"
+        if v.rules.survival is not None and (blocked := winter.work_block(v, c)):
+            return blocked
         if v.buildings[job.workplace].planned:
             return "the workplace has not been built"
         if pending := frontier.field_ready(v, job.workplace):
@@ -1522,7 +1617,14 @@ class VillageEngine:
         """Spec §10: base (plus tool bonus) x event multiplier x hunger multiplier, rounded down."""
         return math.floor(base * multiplier * (0.5 if hungry else 1.0) + 1e-9)
 
-    def _food_output(self, c: Citizen, base: int, hungry: bool, conditions: float) -> int:
+    def _food_output(
+        self,
+        c: Citizen,
+        base: int,
+        hungry: bool,
+        conditions: float,
+        season: Fraction = Fraction(1),
+    ) -> int:
         """Output of one work, by rules version. 1: always rounded down. 2: under changed
         conditions the rounded-off fraction is carried in thousandths. 3: carried exactly."""
         if self.rules_version == 1:
@@ -1532,7 +1634,7 @@ class VillageEngine:
                 return self._yield(base, hungry)
             amount, c.food_carry = self._carried_yield(base, hungry, conditions, c.food_carry)
             return amount
-        exact = exact_multiplier(self.village.environment, "food_yield_multiplier")
+        exact = exact_multiplier(self.village.environment, "food_yield_multiplier") * season
         if exact == 1:
             return self._yield(base, hungry)
         # A remainder saved under version 2 is folded into the exact one.

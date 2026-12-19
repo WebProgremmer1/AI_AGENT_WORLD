@@ -4,7 +4,8 @@ from pydantic import BaseModel
 
 # Events that happen in the world but that nobody sees merely by watching the log: the
 # actor remembers them, and others learn of them only by witnessing or discovering.
-HIDDEN_EVENT_TYPES = {"food_stolen"}
+# Things only the observer knows: a theft, food hidden at home, a fever still incubating.
+HIDDEN_EVENT_TYPES = {"food_stolen", "stash_hidden", "infected"}
 # The engine's own bookkeeping of choices put to villagers: in the feed, but not something
 # that happened in the village, so the page shows it as hidden too.
 DILEMMA_EVENT_TYPES = {"dilemma_posed", "dilemma_answered", "dilemma_expired", "dilemma_failed"}

@@ -184,6 +184,64 @@ class GatherWood(BaseModel):
     type: Literal["gather_wood"] = "gather_wood"
 
 
+class StockFirewood(BaseModel):
+    """Stack wood you carry on the woodpile of the house you sleep in (survival villages)."""
+
+    type: Literal["stock_firewood"] = "stock_firewood"
+    wood: int = Field(1, ge=1, le=20)
+
+
+class RepairHome(BaseModel):
+    """Mend a house in poor repair, standing at its door. Costs wood; takes time."""
+
+    type: Literal["repair_home"] = "repair_home"
+    house_id: str
+
+
+class InsulateHome(BaseModel):
+    """Insulate a sound house so it keeps warm on less firewood. Costs wood; takes time."""
+
+    type: Literal["insulate_home"] = "insulate_home"
+    house_id: str
+
+
+class Preserve(BaseModel):
+    """Smoke fresh food over the fire at home so it keeps through winter. Uses wood."""
+
+    type: Literal["preserve"] = "preserve"
+    food: int = Field(1, ge=1, le=10)
+
+
+class PrepareMedicine(BaseModel):
+    """Healers only: gather herbs at a forest and prepare one medicine. Not in winter."""
+
+    type: Literal["prepare_medicine"] = "prepare_medicine"
+
+
+class Treat(BaseModel):
+    """Healers only: use one medicine to treat a sick villager next to you."""
+
+    type: Literal["treat"] = "treat"
+    patient_id: str
+
+
+class Care(BaseModel):
+    """Sit with a sick villager next to you; brings a meal if they have none and you do."""
+
+    type: Literal["care"] = "care"
+    patient_id: str
+
+
+SURVIVAL_ACTIONS = (
+    StockFirewood,
+    RepairHome,
+    InsulateHome,
+    Preserve,
+    PrepareMedicine,
+    Treat,
+    Care,
+)
+
 AnyAction = (
     MoveTo
     | Work
@@ -213,6 +271,13 @@ AnyAction = (
     | ContactResponse
     | Build
     | GatherWood
+    | StockFirewood
+    | RepairHome
+    | InsulateHome
+    | Preserve
+    | PrepareMedicine
+    | Treat
+    | Care
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 
