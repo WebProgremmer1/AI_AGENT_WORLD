@@ -26,8 +26,12 @@ class Scripted:
         return self.queue.pop(0) if self.queue else Decision(action=Wait(duration=1))
 
 
+def three_citizen_engine(village=None):
+    return default_engine(village or load_village("three_citizens"))
+
+
 def engine_with(**scripts):
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {cid: scripts.get(cid, Scripted()) for cid in village.citizens}
     return VillageEngine(village, policies)
 
@@ -42,7 +46,7 @@ def place(engine, cid, building):
 
 
 def test_default_village_matches_the_spec():
-    v = load_village()
+    v = load_village("three_citizens")
     assert (v.width, v.height) == (14, 10)
     assert {c.name: c.occupation for c in v.citizens.values()} == {
         "Emma": "farmer",
@@ -64,7 +68,7 @@ def test_default_village_matches_the_spec():
 
 
 def test_every_building_is_reachable_from_every_home():
-    v = load_village()
+    v = load_village("three_citizens")
     walls = v.walls()
 
     def walkable(t):
@@ -77,8 +81,11 @@ def test_every_building_is_reachable_from_every_home():
 
 def test_invalid_inventory_is_rejected():
     with pytest.raises(ValueError):
-        load_village().citizens["emma"].model_validate(
-            {**load_village().citizens["emma"].model_dump(), "inventory": {"gold": 1}}
+        load_village("three_citizens").citizens["emma"].model_validate(
+            {
+                **load_village("three_citizens").citizens["emma"].model_dump(),
+                "inventory": {"gold": 1},
+            }
         )
     assert Citizen.model_fields["inventory"]
     assert set(ITEMS) == {"food", "wood", "tools"}
@@ -312,14 +319,14 @@ def test_policy_must_return_a_decision():
         def decide(self, obs):
             return Wait()
 
-    village = load_village()
+    village = load_village("three_citizens")
     e = VillageEngine(village, {cid: Bad() for cid in village.citizens})
     with pytest.raises(TypeError):
         e.step()
 
 
 def test_snapshot_is_public_and_details_are_private():
-    e = default_engine()
+    e = default_engine(load_village("three_citizens"))
     snap = e.snapshot()
     assert "inventory" not in snap["citizens"][0]
     assert e.citizen_details("emma")["inventory"]["food"] == 3
@@ -329,7 +336,7 @@ def test_snapshot_is_public_and_details_are_private():
 
 
 def test_routine_village_runs_three_days_and_everyone_works():
-    e = default_engine()
+    e = default_engine(load_village("three_citizens"))
     for _ in range(120):
         e.step()
         for c in e.village.citizens.values():
@@ -345,7 +352,10 @@ def test_routine_village_runs_three_days_and_everyone_works():
 
 
 def test_routine_policy_is_deterministic():
-    a, b = default_engine(), default_engine()
+    a, b = (
+        default_engine(load_village("three_citizens")),
+        default_engine(load_village("three_citizens")),
+    )
     a.run(200)
     b.run(200)
     assert [ev.message for ev in a.events] == [ev.message for ev in b.events]
@@ -356,7 +366,7 @@ def test_routine_policy_is_deterministic():
 
 
 def test_runner_steps_plays_and_pauses():
-    runner = VillageRunner(default_engine, speed=20)
+    runner = VillageRunner(three_citizen_engine, speed=20)
     runner.step(3)
     assert runner.engine.village.tick == 3
     runner.play()
@@ -375,7 +385,7 @@ def test_runner_steps_plays_and_pauses():
 
 
 def test_api_observes_but_never_controls_citizens():
-    with TestClient(create_village_app()) as client:
+    with TestClient(create_village_app(three_citizen_engine)) as client:
         assert "Village observer" in client.get("/").text
         snap = client.get("/api/snapshot").json()
         assert snap["tick"] == 0 and snap["playing"] is False and len(snap["citizens"]) == 3

@@ -3,7 +3,7 @@ reactions and metrics. No test calls a real model."""
 
 import pytest
 from pydantic import ValidationError
-from test_village import Scripted, engine_with, place
+from test_village import Scripted, engine_with, place, three_citizen_engine
 
 from civilization.village.actions import Decision, Wait, Work
 from civilization.village.orchestrator import triggers
@@ -209,7 +209,7 @@ def test_two_expiries_pause_proposals_to_that_partner_for_a_day():
 
 
 def test_mock_village_survives_a_mild_drought():
-    engine, _ = build_village("mock")
+    engine, _ = build_village("mock", "three_citizens")
     tpd = engine.village.rules.ticks_per_day
     engine.schedule_event(EventRequest(type="drought", start_tick=tpd, duration_days=2))
     engine.run(6 * tpd)
@@ -286,7 +286,7 @@ def test_metrics_count_gifts_and_hungry_days():
 
 
 def test_metrics_endpoint():
-    with TestClient(create_village_app()) as client:
+    with TestClient(create_village_app(three_citizen_engine)) as client:
         client.post("/api/step", params={"ticks": 5})
         body = client.get("/api/metrics").json()
     assert set(body) >= {
@@ -304,7 +304,7 @@ def test_metrics_endpoint():
 
 
 def test_trigger_event_endpoint():
-    with TestClient(create_village_app()) as client:
+    with TestClient(create_village_app(three_citizen_engine)) as client:
         r = client.post("/api/environment", json={"type": "drought", "duration_days": 2})
         assert r.status_code == 200
         assert r.json()["event"]["type"] == "drought"
@@ -314,7 +314,7 @@ def test_trigger_event_endpoint():
 
 
 def test_trigger_event_rejects_bad_request():
-    with TestClient(create_village_app()) as client:
+    with TestClient(create_village_app(three_citizen_engine)) as client:
         bad = {"type": "harvest", "severity": "severe"}
         assert client.post("/api/environment", json=bad).status_code == 422
         assert client.post("/api/environment", json={"type": "flood"}).status_code == 422

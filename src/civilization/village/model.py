@@ -238,12 +238,32 @@ class Village(BaseModel):
         return next((b for b in self.buildings.values() if b.door == tile), None)
 
 
-def load_village(path: str | Path | None = None) -> Village:
-    """Build a village from a TOML file (the default roster and map when no path is given)."""
-    if path is None:
-        text = resources.files("civilization.village").joinpath("default_village.toml").read_text()
+BUNDLED_VILLAGES: tuple[str, ...] = tuple(
+    sorted(
+        Path(str(f.name)).stem
+        for f in resources.files("civilization.village").iterdir()
+        if f.name.endswith(".toml")
+    )
+)
+
+
+def load_village(source: str | Path | None = None) -> Village:
+    """Build a village from a TOML file.
+
+    None or "default" loads the bundled default village; a bare name matching a bundled
+    village loads that one; anything else is read as a file path.
+    """
+    if source is None or source == "default":
+        source = "default_village"
+    if isinstance(source, str) and source in BUNDLED_VILLAGES:
+        text = resources.files("civilization.village").joinpath(f"{source}.toml").read_text()
     else:
-        text = Path(path).read_text()
+        path = Path(source)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"no village named or at {str(source)!r} (bundled: {', '.join(BUNDLED_VILLAGES)})"
+            )
+        text = path.read_text()
     data = tomllib.loads(text)
     buildings = {b["id"]: Building(**b) for b in data.get("buildings", [])}
     citizens = {}

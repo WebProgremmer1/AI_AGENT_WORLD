@@ -895,9 +895,9 @@ class VillageEngine:
         self.memory.record_event(event, self.village)
 
 
-def default_engine() -> VillageEngine:
+def default_engine(village: Village | None = None) -> VillageEngine:
     from civilization.village.model import load_village
     from civilization.village.policy import RoutinePolicy
 
-    village = load_village()
+    village = village if village is not None else load_village()
     return VillageEngine(village, {cid: RoutinePolicy() for cid in village.citizens})

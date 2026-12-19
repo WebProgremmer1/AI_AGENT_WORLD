@@ -309,7 +309,7 @@ class Counting:
 
 def test_routine_work_continues_without_asking_the_model():
     inner = Counting(Decision(action=Work()))
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {
         cid: TriggeredPolicy(Counting(Decision(action=Wait(duration=40))))
         for cid in village.citizens
@@ -328,7 +328,7 @@ def test_routine_work_continues_without_asking_the_model():
 
 def test_a_new_message_triggers_a_fresh_decision():
     inner = Counting(Decision(action=Work()))
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {
         cid: TriggeredPolicy(Counting(Decision(action=Wait(duration=40))))
         for cid in village.citizens
@@ -347,7 +347,7 @@ def test_a_new_message_triggers_a_fresh_decision():
 def test_daily_call_cap_falls_back_to_routine_or_waiting():
     inner = Counting(Decision(action=Wait(duration=1)))
     policy = TriggeredPolicy(inner, max_calls_per_day=3)
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {cid: Scripted() for cid in village.citizens}
     policies["emma"] = policy
     e = VillageEngine(village, policies)
@@ -361,7 +361,7 @@ def test_background_decisions_keep_ticks_running_and_revalidate():
             time.sleep(0.05)
             return Decision(action=MoveTo(destination_id="market"))
 
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {cid: Scripted() for cid in village.citizens}
     policies["emma"] = Slow()
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -380,7 +380,7 @@ def test_stale_background_decisions_are_discarded():
             time.sleep(0.2)
             return Decision(action=MoveTo(destination_id="market"))
 
-    village = load_village()
+    village = load_village("three_citizens")
     village.rules.max_decision_age = 2
     policies = {cid: Scripted() for cid in village.citizens}
     policies["emma"] = Slow()
@@ -398,7 +398,7 @@ def test_a_crashing_policy_cannot_corrupt_the_world():
         def decide(self, obs):
             raise RuntimeError("boom")
 
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {cid: Scripted() for cid in village.citizens}
     policies["emma"] = Broken()
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -414,7 +414,7 @@ def test_a_crashing_policy_cannot_corrupt_the_world():
 
 
 def llm_engine(client, budget=None):
-    village = load_village()
+    village = load_village("three_citizens")
     policies = {cid: Scripted() for cid in village.citizens}
     policies["emma"] = VillageLLMPolicy(client, budget)
     return VillageEngine(village, policies)

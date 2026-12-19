@@ -4,6 +4,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from test_village import three_citizen_engine
 
 from civilization.village.api import create_village_app
 from civilization.village.factory import build_village
@@ -20,7 +21,7 @@ TPD = 40
 
 
 def played(days=3):
-    engine, _ = build_village("mock")
+    engine, _ = build_village("mock", "three_citizens")
     engine.schedule_event(EventRequest(type="drought", start_tick=TPD, duration_days=3))
     engine.run(days * TPD)
     return engine
@@ -28,7 +29,7 @@ def played(days=3):
 
 def restored(tmp_path, engine):
     write_save(engine, tmp_path, "slot-1")
-    fresh, _ = build_village("mock")
+    fresh, _ = build_village("mock", "three_citizens")
     restore_engine(fresh, read_save(tmp_path, "slot-1"))
     return fresh
 
@@ -75,7 +76,7 @@ def test_thinking_citizens_resume_idle(tmp_path):
 
 @pytest.mark.parametrize("name", ["../x", "", "a b", "x" * 41, "slot.json"])
 def test_bad_save_names_are_refused(tmp_path, name):
-    engine, _ = build_village("mock")
+    engine, _ = build_village("mock", "three_citizens")
     with pytest.raises(ValueError):
         write_save(engine, tmp_path, name)
     with pytest.raises(ValueError):
@@ -86,7 +87,7 @@ def test_bad_save_names_are_refused(tmp_path, name):
 def test_mismatched_saves_are_refused(tmp_path):
     engine = played(1)
     data = engine_state(engine)
-    fresh, _ = build_village("mock")
+    fresh, _ = build_village("mock", "three_citizens")
     with pytest.raises(ValueError):
         restore_engine(fresh, {**data, "version": 99})
     village = json.loads(json.dumps(data["village"]))
@@ -105,14 +106,14 @@ def test_list_saves(tmp_path):
 
 
 def test_load_missing_save_is_404(tmp_path):
-    with TestClient(create_village_app(saves_dir=tmp_path)) as client:
+    with TestClient(create_village_app(three_citizen_engine, saves_dir=tmp_path)) as client:
         assert client.post("/api/load", json={"name": "nothing"}).status_code == 404
         assert client.post("/api/save", json={"name": "../x"}).status_code == 422
         assert client.post("/api/load", json={"name": "a b"}).status_code == 422
 
 
 def test_save_api_round_trip(tmp_path):
-    with TestClient(create_village_app(saves_dir=tmp_path)) as client:
+    with TestClient(create_village_app(three_citizen_engine, saves_dir=tmp_path)) as client:
         client.post("/api/step", params={"ticks": 25})
         assert client.post("/api/save", json={"name": "demo"}).json()["name"] == "demo"
         assert [s["name"] for s in client.get("/api/saves").json()["saves"]] == ["demo"]
@@ -129,7 +130,7 @@ def test_orchestrator_and_budget_state_round_trip():
     from civilization.village.actions import Work
     from civilization.village.orchestrator import TriggeredPolicy
 
-    engine, _ = build_village("mock")
+    engine, _ = build_village("mock", "three_citizens")
     obs = engine.observe("emma")
     policy = TriggeredPolicy(Scripted(Work()), max_calls_per_day=5)
     policy.decide(obs)

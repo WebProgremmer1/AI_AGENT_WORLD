@@ -113,7 +113,7 @@ def test_mock_reflection_cites_real_memories():
 
 
 def test_mock_village_forms_beliefs_at_the_day_boundary():
-    engine, _ = build_village("mock")
+    engine, _ = build_village("mock", "three_citizens")
     engine.run(3 * engine.village.rules.ticks_per_day)
     beliefs = [m for cid in engine.village.citizens for m in engine.memory.of(cid)]
     assert any(m.kind == "semantic" for m in beliefs)
