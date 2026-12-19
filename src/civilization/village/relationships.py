@@ -64,7 +64,10 @@ class RelationshipBook(BaseModel):
         """Apply the rules for one logged event. Returns the changes actually made."""
         r = village.rules
         planned: list[tuple[str, str, Dimension, int, str]] = []
-        if (
+        if event.type in {"contact_greeted", "contact_threatened"} and event.actor and event.target:
+            delta = 4 if event.type == "contact_greeted" else -18
+            planned.append((event.target, event.actor, "trust", delta, event.message))
+        elif (
             event.type == "clan_investigation"
             and event.data.get("finding") == "contradicted"
             and event.actor

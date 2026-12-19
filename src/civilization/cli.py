@@ -8,9 +8,12 @@ uv run civilization replay 1 --db runs.sqlite
 uv run civilization serve --db runs.sqlite
 """
 
+from __future__ import annotations
+
 import argparse
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from civilization.config import load_dotenv
 from civilization.engine import Simulation
@@ -20,6 +23,9 @@ from civilization.llm.budget import CallBudget
 from civilization.metrics import compute_metrics, daily_breakdown, format_daily, format_metrics
 from civilization.persistence import Recorder, RunStore
 from civilization.world import World
+
+if TYPE_CHECKING:
+    from civilization.village.model import Village
 
 
 def format_event(event: Event, show_thoughts: bool = False) -> str:
@@ -136,6 +142,13 @@ def main(argv: list[str] | None = None) -> int:
         default="default",
         help="a bundled village name or a path to a village file (a --load save brings its own)",
     )
+    village_parser.add_argument(
+        "--pass-after", type=int, default=120, help="first_contact opening tick"
+    )
+    village_parser.add_argument("--riverside-food", type=int, default=14)
+    village_parser.add_argument("--hill-food", type=int, default=5)
+    village_parser.add_argument("--riverside-wood", type=int, default=10)
+    village_parser.add_argument("--hill-wood", type=int, default=30)
     village_parser.add_argument("--load", help="start from this save in the saves/ folder")
 
     playback = commands.add_parser("village-replay", help="verify a saved comparison branch")
@@ -195,7 +208,18 @@ def main(argv: list[str] | None = None) -> int:
         except (FileNotFoundError, ValueError) as err:
             parser.error(str(err))
     elif args.command == "village":
-        run_village(args.host, args.port, args.ticks, args.policy, args.load, village=args.village)
+        scenario = args.village
+        if scenario == "first_contact" and not args.load:
+            from civilization.village.first_contact import build
+
+            scenario = build(
+                args.pass_after,
+                args.riverside_food,
+                args.hill_food,
+                args.riverside_wood,
+                args.hill_wood,
+            )
+        run_village(args.host, args.port, args.ticks, args.policy, args.load, village=scenario)
     return 0
 
 
@@ -206,7 +230,7 @@ def run_village(
     policy: str = "mock",
     load: str | None = None,
     saves_dir: Path = Path("saves"),
-    village: str | Path | None = None,
+    village: str | Path | Village | None = None,
 ) -> None:
     from civilization.village.factory import build_village
     from civilization.village.model import Village

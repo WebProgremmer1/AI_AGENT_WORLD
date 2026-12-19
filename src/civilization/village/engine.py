@@ -20,7 +20,7 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, conflict, contracts
+from civilization.village import community, conflict, contracts, first_contact
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
@@ -28,6 +28,7 @@ from civilization.village.actions import (
     ClanDiplomacy,
     ClanStatement,
     Consume,
+    ContactResponse,
     CounterTrade,
     Decision,
     GiveGift,
@@ -113,6 +114,7 @@ class VillageEngine:
         order = self.turn_order()
         for cid in order:
             self._advance(v.citizens[cid])
+        first_contact.advance(self)
         if v.politics.dispute is not None:
             conflict.expire_control(self)
             conflict.share(self)
@@ -161,21 +163,43 @@ class VillageEngine:
         v = self.village
         me = v.citizens[cid]
         here = v.building_at(me.tile)
-        stock = {"wood": v.woodlot_stock} if here is not None and here.kind == "forest" else {}
+        world = v.first_contact
+        local = world.local(cid) if world else None
+        local_places = {
+            b.kind: b.id
+            for b in v.buildings.values()
+            if b.kind in {"market", "workshop", "quarry"}
+            and (not world or world.territory(b.door[0]) == world.residents[cid])
+        }
+        stock = {"wood": v.forest_stock(here.id)} if here and here.kind == "forest" else {}
+        civic = v.community()
+        if local:
+            civic = civic | {"pantry": local.pantry, "forest_stock": local.wood}
+
         others = []
         for o in sorted(v.citizens.values(), key=lambda c: c.id):
-            if o.id == cid:
+            if o.id == cid or (world and not world.knows_person(cid, o.id)):
                 continue
             spot = v.building_at(o.tile)
+            distance = v.distance(cid, o.id)
+            visible = (
+                not world
+                or world.residents.get(cid) == world.residents.get(o.id)
+                or (
+                    distance <= first_contact.VISIBILITY
+                    and (path := self._path(me, o.tile)) is not None
+                    and len(path) <= first_contact.VISIBILITY
+                )
+            )
             others.append(
                 PublicCitizen(
                     id=o.id,
                     name=o.name,
                     occupation=o.occupation,
-                    location=spot.id if spot else None,
-                    tile=o.tile,
-                    activity=o.activity.type,
-                    distance=v.distance(cid, o.id),
+                    location=spot.id if spot and visible else None,
+                    tile=o.tile if visible else None,
+                    activity=o.activity.type if visible else "out of sight",
+                    distance=distance if visible else v.width + v.height,
                 )
             )
         # Message ids increase in delivery order. Read only the tail needed
@@ -207,7 +231,9 @@ class VillageEngine:
                     break
         mine.reverse()
         return Observation(
-            community=v.community(),
+            community=civic,
+            local_places=local_places if world else {},
+            first_contact=first_contact.knowledge(self, cid),
             clan_knowledge=conflict.citizen_view(self, cid) if v.politics.dispute else None,
             clan_statements=conflict.statement_options(self, cid),
             clan_diplomacy=conflict.diplomacy_options(self, cid),
@@ -225,11 +251,29 @@ class VillageEngine:
             places={
                 b.id: PlaceInfo(id=b.id, name=b.name, kind=b.kind, door=b.door)
                 for b in v.buildings.values()
+                if not world or world.knows_place(cid, b)
             },
             nearby=[o.id for o in others if o.distance <= NEARBY_TILES],
             visible_stock=stock,
             rules=v.rules.model_copy(),
-            jobs={n: j.model_copy(deep=True) for n, j in v.jobs.items()},
+            jobs={
+                n: j.model_copy(
+                    update={
+                        "workplace": j.workplace
+                        if not world
+                        or world.knows_place(
+                            cid,
+                            v.buildings[j.workplace],
+                        )
+                        else "unknown"
+                    },
+                    deep=True,
+                )
+                for n, j in v.jobs.items()
+                if not world
+                or world.knows_place(cid, v.buildings[j.workplace])
+                or any(o.occupation == n for o in others)
+            },
             relationships={
                 other: rel.model_copy(
                     update={"history": [h.model_copy() for h in rel.history[-3:]]}
@@ -292,6 +336,7 @@ class VillageEngine:
             },
             "population": len(v.citizens),
             "clan_politics": conflict.observer_view(self),
+            "first_contact": first_contact.overview(self),
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
             "open_offers": len(v.open_offers()),
@@ -336,6 +381,7 @@ class VillageEngine:
             **c.model_dump(),
             "location": here.id if here else None,
             "clan_knowledge": conflict.citizen_view(self, cid),
+            "first_contact": first_contact.knowledge(self, cid),
             "relationships": relationships,
             "memories": {
                 "working": [
@@ -378,7 +424,12 @@ class VillageEngine:
                 if event.type == "storm":
                     conflict.storm_damage(self)
                 if event.type == "wood_shortage":
-                    v.woodlot_stock = int(v.woodlot_stock * event.parameters["woodlot_fraction"])
+                    fraction = event.parameters["woodlot_fraction"]
+                    if v.first_contact:
+                        for stock in v.first_contact.settlements.values():
+                            stock.wood = int(stock.wood * fraction)
+                    else:
+                        v.woodlot_stock = int(v.woodlot_stock * fraction)
                 self._log("environment_started", None, event.public_description, env_id=event.id)
 
     def _advance(self, c: Citizen) -> None:
@@ -469,8 +520,12 @@ class VillageEngine:
             c.messages_sent_today = 0
             meal = r.daily_food + int(v.winter and not v.sheltered)
             shortage = max(0, meal - c.count("food"))
-            if shortage and v.pantry >= shortage:
-                v.pantry -= shortage
+            local = v.first_contact.local(cid) if v.first_contact else None
+            if shortage and (local.pantry if local else v.pantry) >= shortage:
+                if local:
+                    local.pantry -= shortage
+                else:
+                    v.pantry -= shortage
                 c.inventory["food"] += shortage
                 self._log(
                     "pantry_meal", cid, f"{c.name} received {shortage} public food.", food=shortage
@@ -488,6 +543,20 @@ class VillageEngine:
                     f"{c.name} had no food for the daily meal (hunger {c.needs.hunger}).",
                     success=False,
                 )
+        if v.first_contact:
+            for name, stock in v.first_contact.settlements.items():
+                capacity = wood_capacity(v.environment, stock.capacity)
+                growth = min(r.woodlot_regrowth, max(0, capacity - stock.wood))
+                stock.wood += growth
+                if growth:
+                    self._log(
+                        "regrowth",
+                        None,
+                        f"{name}'s forest regrew to {stock.wood} wood.",
+                        wood=stock.wood,
+                    )
+            self._log("new_day", None, f"Day {v.day} begins.")
+            return
         before = v.woodlot_stock
         capacity = wood_capacity(v.environment, r.woodlot_capacity)
         v.woodlot_stock = max(v.woodlot_stock, min(capacity, v.woodlot_stock + r.woodlot_regrowth))
@@ -684,6 +753,8 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, ContactResponse):
+            return first_contact.validate_response(self, c.id, action)
         if isinstance(action, ClanDiplomacy):
             if action.choice not in conflict.diplomacy_options(self, c.id):
                 return "that diplomatic choice is not available to you"
@@ -714,6 +785,8 @@ class VillageEngine:
             place = v.buildings.get(action.destination_id)
             if place is None:
                 return f"there is no place called {action.destination_id!r}"
+            if v.first_contact and not v.first_contact.knows_place(c.id, place):
+                return "you have not discovered this place"
             path = self._path(c, place.door)
             if path is None:
                 return f"{place.name} can't be reached"
@@ -786,6 +859,9 @@ class VillageEngine:
             return "can't do that with yourself"
         if other not in self.village.citizens:
             return f"there is no citizen {other!r}"
+        world = self.village.first_contact
+        if world and not world.knows_person(c.id, other):
+            return "you have not met this citizen"
         return None
 
     def _check_message(self, c: Citizen, action: SendMessage | TradeAction) -> str | None:
@@ -838,7 +914,9 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, ClanDiplomacy):
+        if isinstance(action, ContactResponse):
+            first_contact.respond(self, c.id, action)
+        elif isinstance(action, ClanDiplomacy):
             conflict.apply_diplomacy(self, c.id, action.choice)
         elif isinstance(action, ClanStatement):
             conflict.apply_statement(self, c.id, action.incident, action.statement)
@@ -1056,11 +1134,11 @@ class VillageEngine:
         conditions = food_multiplier(v.environment) if job.product == "food" else 1.0
         amount = self._food_output(c, job.amount + bonus, hungry and job.hunger_halves, conditions)
         if job.draws_from_forest:
-            amount = min(amount, v.woodlot_stock)
+            amount = min(amount, v.forest_stock(job.workplace))
             if r.forest_limit:
                 amount = min(amount, r.forest_limit - c.harvested_today)
                 c.harvested_today += amount
-            v.woodlot_stock -= amount
+            v.harvest_wood(job.workplace, amount)
         delta: dict[str, int] = {}
         for item, n in job.inputs.items():
             c.inventory[item] -= n
@@ -1091,8 +1169,11 @@ class VillageEngine:
         if dispute:
             if dispute.injury_until.get(c.id, 0) > v.tick:
                 return "recovering from an injury"
-            if (job.workplace == dispute.location and dispute.controller
-                    and v.politics.membership.get(c.id) != dispute.controller):
+            if (
+                job.workplace == dispute.location
+                and dispute.controller
+                and v.politics.membership.get(c.id) != dispute.controller
+            ):
                 return "another clan controls the workplace"
         if v.storm and v.buildings[job.workplace].kind == "workshop":
             return "the workshop is storm-damaged"
@@ -1111,7 +1192,7 @@ class VillageEngine:
         limit = self.village.rules.forest_limit
         if job.draws_from_forest and limit and c.harvested_today >= limit:
             return "daily forest allowance reached"
-        if job.draws_from_forest and self.village.woodlot_stock <= 0:
+        if job.draws_from_forest and v.forest_stock(job.workplace) <= 0:
             return "the forest has no wood left"
         return None
 
@@ -1191,6 +1272,7 @@ class VillageEngine:
     def _on_event(self, event: Event) -> None:
         """Every logged event passes through here once: relationships (and memory) update."""
         conflict.observe_exchange(self, event)
+        first_contact.remember_event(self, event)
         self.relationships.apply_event(event, self.village)
         self.memory.record_event(event, self.village)
 
