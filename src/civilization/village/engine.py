@@ -17,6 +17,7 @@ moment it arrives (or discarded if it took too long).
 import math
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from civilization.village import community, contracts
@@ -47,9 +48,11 @@ from civilization.village.policy import Policy, RoutinePolicy
 from civilization.village.relationships import RelationshipBook, label
 from civilization.village.world_events import (
     PERMANENT,
+    RULES_VERSION,
     EnvironmentEvent,
     EventRequest,
     active,
+    exact_multiplier,
     food_multiplier,
     make_event,
     wood_capacity,
@@ -81,6 +84,9 @@ class VillageEngine:
         self.policy_mode = policy_mode  # recorded in saves, so policy state restores safely
         self.budget = budget
         self.branch: dict | None = None
+        # Which simulation rules to run (world_events.RULES_VERSION). Replay of an older
+        # recording sets the version it was made under.
+        self.rules_version = RULES_VERSION
         self.decisions: list[dict] = []
         self.last_observation: dict[str, dict] = {}
         self.events: list[Event] = []
@@ -126,7 +132,9 @@ class VillageEngine:
     def schedule_event(self, request: EventRequest) -> EnvironmentEvent:
         """Validate and schedule an environmental event (experiment panel). Raises ValueError."""
         v = self.village
-        event = make_event(request, v.tick, v.rules.ticks_per_day, v.next_env_id)
+        event = make_event(
+            request, v.tick, v.rules.ticks_per_day, v.next_env_id, self.rules_version
+        )
         community.check_event(v, event)
         v.next_env_id += 1
         v.environment.append(event)
@@ -1007,12 +1015,7 @@ class VillageEngine:
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
         conditions = food_multiplier(v.environment) if job.product == "food" else 1.0
-        if conditions == 1.0:
-            amount = self._yield(job.amount + bonus, hungry and job.hunger_halves)
-        else:
-            amount, c.food_carry = self._carried_yield(
-                job.amount + bonus, hungry and job.hunger_halves, conditions, c.food_carry
-            )
+        amount = self._food_output(c, job.amount + bonus, hungry and job.hunger_halves, conditions)
         if job.draws_from_forest:
             amount = min(amount, v.woodlot_stock)
             if r.forest_limit:
@@ -1025,7 +1028,10 @@ class VillageEngine:
             delta[item] = -n
         c.inventory[job.product] = c.count(job.product) + amount
         delta[job.product] = delta.get(job.product, 0) + amount
-        c.needs.energy = max(0, c.needs.energy - r.work_energy_cost - 5 * int(v.winter))
+        cost = r.work_energy_cost + 5 * int(v.winter)
+        if job.product == "food" and self.rules_version >= 3:  # field work (a storm floods it)
+            cost = math.ceil(cost * exact_multiplier(v.environment, "field_energy_multiplier"))
+        c.needs.energy = max(0, c.needs.energy - cost)
         made = ", ".join(f"{n:+d} {item}" for item, n in delta.items())
         note = " (tool used)" if using_tool else ""
         note += " (hungry: output halved)" if hungry and job.hunger_halves else ""
@@ -1070,6 +1076,26 @@ class VillageEngine:
     def _yield(base: int, hungry: bool, multiplier: float = 1.0) -> int:
         """Spec §10: base (plus tool bonus) x event multiplier x hunger multiplier, rounded down."""
         return math.floor(base * multiplier * (0.5 if hungry else 1.0) + 1e-9)
+
+    def _food_output(self, c: Citizen, base: int, hungry: bool, conditions: float) -> int:
+        """Output of one work, by rules version. 1: always rounded down. 2: under changed
+        conditions the rounded-off fraction is carried in thousandths. 3: carried exactly."""
+        if self.rules_version == 1:
+            return self._yield(base, hungry, conditions)
+        if self.rules_version == 2:
+            if conditions == 1.0:
+                return self._yield(base, hungry)
+            amount, c.food_carry = self._carried_yield(base, hungry, conditions, c.food_carry)
+            return amount
+        exact = exact_multiplier(self.village.environment, "food_yield_multiplier")
+        if exact == 1:
+            return self._yield(base, hungry)
+        # A remainder saved under version 2 is folded into the exact one.
+        total = base * exact * Fraction(1, 2 if hungry else 1)
+        total += c.food_remainder + Fraction(c.food_carry, 1000)
+        amount = math.floor(total)
+        c.food_remainder, c.food_carry = total - amount, 0
+        return amount
 
     @staticmethod
     def _carried_yield(base: int, hungry: bool, multiplier: float, carry: int) -> tuple[int, int]:

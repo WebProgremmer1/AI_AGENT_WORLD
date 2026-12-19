@@ -2,6 +2,7 @@
 reactions and metrics. No test calls a real model."""
 
 import math
+from fractions import Fraction
 
 import pytest
 from pydantic import ValidationError
@@ -85,13 +86,87 @@ def test_remainder_is_saved_and_unused_in_normal_conditions():
     e = farming_engine()
     e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=1))
     e.run(4)
-    assert e.village.citizens["emma"].food_carry == 900  # thousandths of a food
+    assert e.village.citizens["emma"].food_remainder == Fraction(9, 10)
     copy = farming_engine()
     restore_engine(copy, engine_state(e))
-    assert copy.village.citizens["emma"].food_carry == 900
-    e.run(e.village.rules.ticks_per_day)  # the drought ends: full output, carry untouched
-    assert works_of(e, "emma")[-1] == 3
-    assert e.village.citizens["emma"].food_carry < 1000
+    assert copy.village.citizens["emma"].food_remainder == Fraction(9, 10)
+    e.run(e.village.rules.ticks_per_day)  # the drought is over
+    remainder = e.village.citizens["emma"].food_remainder
+    e.run(e.village.rules.ticks_per_day)  # full output, remainder untouched
+    assert set(works_of(e, "emma")[-10:]) == {3}
+    assert e.village.citizens["emma"].food_remainder == remainder
+
+
+def test_stacked_weather_keeps_the_exact_remainder():
+    # Review item 6: five stacked severe droughts give 3 x 0.3^5 = 0.00729 food per work.
+    # Rounding each work to thousandths made 2,000 works yield 14 food instead of 14.58.
+    e = farming_engine()
+    for _ in range(5):
+        e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=10))
+    e.step()  # the droughts start
+    emma = e.village.citizens["emma"]
+    made = sum(e._food_output(emma, 3, False, 0.3**5) for _ in range(2000))
+    assert made == 14 and emma.food_remainder == Fraction(58, 100)
+
+
+def test_version_2_rules_round_the_remainder_to_thousandths():
+    e = farming_engine()
+    e.rules_version = 2
+    e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=1))
+    e.run(4)
+    emma = e.village.citizens["emma"]
+    assert emma.food_carry == 900 and emma.food_remainder == 0
+
+
+def test_a_version_2_remainder_carries_into_exact_rules():
+    e = farming_engine()
+    emma = e.village.citizens["emma"]
+    emma.food_carry = 500
+    e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=1))
+    e.run(4)  # 0.5 + 0.9 = 1.4
+    assert works_of(e, "emma") == [1]
+    assert emma.food_carry == 0 and emma.food_remainder == Fraction(2, 5)
+
+
+def test_food_remainder_must_be_a_fraction_of_one_unit():
+    from civilization.village.model import Citizen
+
+    data = farming_engine().village.citizens["emma"].model_dump(mode="json")
+    assert data["food_remainder"] == "0"
+    for bad in ("1", "-1/2", "abc"):
+        with pytest.raises(ValidationError):
+            Citizen.model_validate(data | {"food_remainder": bad})
+
+
+def test_storm_floods_the_fields():
+    # The user's rule: a storm cuts every food job to 30% and field work costs 70% more.
+    e = farming_engine()
+    e.village.rules.work_energy_cost = 10
+    emma = e.village.citizens["emma"]
+    e.schedule_event(EventRequest(type="storm", duration_days=1))
+    before = emma.needs.energy
+    e.run(4)
+    assert works_of(e, "emma") == [0] and emma.food_remainder == Fraction(9, 10)
+    assert before - emma.needs.energy == 17
+    assert "food yields fall 70%" in e.village.environment[0].public_description
+
+
+def test_storm_leaves_other_work_at_normal_cost():
+    e = engine_with(arthur=Scripted(*[Work()] * 5))
+    arthur = place(e, "arthur", "forest")
+    e.schedule_event(EventRequest(type="storm", duration_days=1))
+    before = arthur.needs.energy
+    e.run(4)
+    assert before - arthur.needs.energy == e.village.rules.work_energy_cost
+
+
+def test_older_rules_keep_the_old_storm():
+    e = farming_engine()
+    e.rules_version = 2
+    event = e.schedule_event(EventRequest(type="storm", duration_days=1))
+    assert event.parameters == {}
+    e.run(4)
+    assert works_of(e, "emma") == [3]
 
 
 def test_normal_work_never_builds_a_remainder():

@@ -126,7 +126,7 @@ Plan: `docs/superpowers/plans/2026-12-18-spec-m3-memory-experiments.md`.
 | Spec item | Where |
 |---|---|
 | Drought (mild ×0.5, severe ×0.3), abundant harvest (×1.5), wood shortage (stock and capacity halved), 1–10 days, validated presets | `world_events.py` |
-| Events start/end first in the tick; effective output derived from active events, baseline never overwritten; output = floor((base + tool) × event × hunger); while an event changes food output, each worker keeps the rounded-off fraction (`food_carry`, in thousandths) and adds it to their next work | `engine._update_environment`, `_complete_work`, `_yield`, `_carried_yield` |
+| Events start/end first in the tick; effective output derived from active events, baseline never overwritten; output = floor((base + tool) × event × hunger); while an event changes food output, each worker keeps the rounded-off fraction exactly (`food_remainder`) and adds it to their next work; storms flood the fields (food x0.3, field work x1.7 energy); comparisons record `rules_version` so older recordings replay under their own rules | `engine._update_environment`, `_complete_work`, `_food_output`, `branches.recorded_rules_version` |
 | Citizens see active events (observation, prompt "Conditions:"), get a "conditions changed" trigger and a memory | `observation.py`, `orchestrator.py`, `prompts.py` |
 | Directed trust / affinity / respect, −100..100, from resolved events only; gift → affinity +10 (recipient → giver); completed trade → trust +3 both ways; respect +2 for goods of the partner's own making | `relationships.py` |
 | Refusals, counters, expiries and withdrawals change nothing; each change logs reason and event ID; replaying an event applies nothing | same, tests |

@@ -15,7 +15,7 @@ from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
 from civilization.village.model import Village
 from civilization.village.saves import check_name, engine_state, read_save, restore_engine
-from civilization.village.world_events import PERMANENT, EventRequest
+from civilization.village.world_events import PERMANENT, RULES_VERSION, EventRequest
 
 
 class Comparison(BaseModel):
@@ -82,6 +82,7 @@ def compare(directory: Path, request: Comparison) -> dict:
                 "event": event.model_dump() if event else None,
                 "decision_start": len(engine.decisions),
                 "source_model": source.get("model"),
+                "rules_version": engine.rules_version,
             }
             since = len(engine.events)
             if event:
@@ -116,6 +117,18 @@ def compare(directory: Path, request: Comparison) -> dict:
         }
     )
     return {"start": start, "end": start + ticks, "runs": results, "exposure": exposure}
+
+
+def recorded_rules_version(branch: dict, source: dict) -> int:
+    """The rules a comparison ran under. Version 3 onward records it. Before that, a
+    version 2 save gives every citizen a food_carry, and a version 1 save gives none."""
+    if "rules_version" in branch:
+        version = branch["rules_version"]
+        if not isinstance(version, int) or not 1 <= version <= RULES_VERSION:
+            raise ValueError(f"unknown simulation rules version {version!r}")
+        return version
+    citizens = source["village"]["citizens"].values()
+    return 2 if any("food_carry" in c for c in citizens) else 1
 
 
 def replay(directory: Path, name: str) -> dict:
@@ -156,6 +169,7 @@ def replay(directory: Path, name: str) -> dict:
     engine = default_engine(Village.model_validate(source["village"]))
     restore_engine(engine, source)
     engine.new_policy = RecordedPolicy
+    engine.rules_version = version = recorded_rules_version(branch, source)
     engine.policies = {cid: RecordedPolicy() for cid in engine.village.citizens}
     if branch["event"]:
         engine.schedule_event(EventRequest.model_validate(branch["event"]))
@@ -169,6 +183,12 @@ def replay(directory: Path, name: str) -> dict:
             citizen.pop("return_job")
         for offer in actual["village"]["offers"].values():
             offer.pop("occupations")
+    # Fields added by later rules versions were not in the recording.
+    for citizen in actual["village"]["citizens"].values():
+        if version < 3:
+            citizen.pop("food_remainder")
+        if version < 2:
+            citizen.pop("food_carry")
     for field in ("village", "events", "decisions", "memory"):
         if saved[field] != actual[field]:
             raise ValueError(f"recorded {field} did not match the replay")

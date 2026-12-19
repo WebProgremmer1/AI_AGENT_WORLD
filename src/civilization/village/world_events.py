@@ -5,6 +5,7 @@ through their observations and decide for themselves. Effective values are deriv
 active events each time they're needed; the baseline rules are never overwritten.
 """
 
+from fractions import Fraction
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -41,7 +42,20 @@ PERMANENT = {
 }
 PRESETS.update({(name, "mild"): {} for name in PERMANENT})
 PRESETS["winter", "mild"] = {"food_yield_multiplier": 0.75}
-PRESETS["storm", "mild"] = {}
+# A storm also floods the fields: food yields fall 70% and field work costs 70% more energy.
+PRESETS["storm", "mild"] = {"food_yield_multiplier": 0.3, "field_energy_multiplier": 1.7}
+
+# Simulation rules version, recorded with every comparison so that replay can reproduce
+# exactly the rules a recording was made under (see branches.replay).
+#   1: food output rounded down (the published Milestone 4 rules)
+#   2: under changed weather, the rounded-off fraction carried in thousandths
+#   3: the fraction carried exactly; storms cut food yields and make field work harder
+RULES_VERSION = 3
+LEGACY_PRESETS = {("storm", "mild"): {}}  # versions 1 and 2
+
+
+def presets_for(version: int) -> dict[tuple[str, str], dict[str, float]]:
+    return PRESETS if version >= 3 else PRESETS | LEGACY_PRESETS
 
 
 class EventRequest(BaseModel):
@@ -63,9 +77,15 @@ class EnvironmentEvent(BaseModel):
     status: Literal["scheduled", "active", "ended"] = "scheduled"
 
 
-def make_event(req: EventRequest, now: int, ticks_per_day: int, next_id: int) -> EnvironmentEvent:
+def make_event(
+    req: EventRequest,
+    now: int,
+    ticks_per_day: int,
+    next_id: int,
+    rules_version: int = RULES_VERSION,
+) -> EnvironmentEvent:
     """Validate a request against the presets and build the event. Raises ValueError."""
-    params = PRESETS.get((req.type, req.severity))
+    params = presets_for(rules_version).get((req.type, req.severity))
     if params is None:
         raise ValueError(f"{req.type} has no {req.severity} preset")
     start = now + 1 if req.start_tick is None else req.start_tick
@@ -88,7 +108,10 @@ def _describe(kind: str, params: dict[str, float], days: str) -> str:
     if kind == "winter":
         return f"Winter for {days}. Food yields fall 25%, meals and work cost more."
     if kind == "storm":
-        return f"The workshop is closed for {days} unless repaired sooner."
+        closed = f"The workshop is closed for {days} unless repaired sooner."
+        if "food_yield_multiplier" not in params:
+            return closed
+        return f"{closed} Flooded fields: food yields fall 70% and field work is 70% harder."
     if kind == "drought":
         cut = round((1 - params["food_yield_multiplier"]) * 100)
         return f"A drought has reduced farm yields by {cut}% for {days}."
@@ -120,3 +143,13 @@ def wood_capacity(events: list[EnvironmentEvent], base: int) -> int:
         if "woodlot_fraction" in e.parameters:
             capacity = int(capacity * e.parameters["woodlot_fraction"])
     return capacity
+
+
+def exact_multiplier(events: list[EnvironmentEvent], name: str) -> Fraction:
+    """The product of one parameter over the active events, as an exact fraction.
+    Presets are short decimals, so Fraction(str(x)) is exactly the intended value."""
+    result = Fraction(1)
+    for e in active(events):
+        if name in e.parameters:
+            result *= Fraction(str(e.parameters[name]))
+    return result

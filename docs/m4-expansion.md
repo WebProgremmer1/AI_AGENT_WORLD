@@ -36,7 +36,7 @@ switching trust focus and a three-day comparison from day five.
 | Experiment | Mechanical effect |
 | --- | --- |
 | Winter | Food yields use a 0.75 multiplier. Work costs five more energy and daily meals cost one extra food unless the village has winter shelter. |
-| Storm | The workshop closes until the event ends or a resident at the door spends one stone or two wood to repair it. A worker caught mid-job keeps the input materials. |
+| Storm | The workshop closes until the event ends or a resident at the door spends one stone or two wood to repair it. A worker caught mid-job keeps the input materials. The fields flood: every food job yields 30% and costs 70% more energy (rounded up). |
 | Quarry | A permanent reachable site opens. Gathering one stone there costs ten energy. Stone can be gifted, traded, promised or used for repairs. |
 | Improved tools | A one-time discovery raises the tool bonus by one. Tool life stays the same. |
 | New farmer | A new resident joins a home with a food-producing job, supplies and a fresh policy. |
@@ -78,6 +78,12 @@ New comparisons store a compressed parent in `saves/.parents`. Keep this directo
 with your saves when moving them. Overwriting the source no longer changes playback.
 Older comparisons still need their original named source. Keep the branch result itself
 unchanged and save further play under a new name.
+Each new comparison records the simulation rules version it ran under, and replay uses
+those rules. Version 1 (the published Milestone 4) always rounded food output down.
+Version 2 carried the dropped fraction in thousandths and had storms close only the
+workshop. Version 3 carries it exactly and adds flooded fields. Comparisons made before
+the version was recorded are recognised from their saves. `tests/fixtures/replays` keeps
+recordings from versions 1 and 2 that must keep replaying.
 Replay checks the world, decisions, event log, memory and relationship histories. It
 does not contact a model or change the live server. Full ledgers grow with run length.
 
@@ -101,8 +107,10 @@ cutters can resume supplying wood, and volunteers can repair a workshop without 
 Forest ballots consider remaining stock, regrowth, demand and damage. The feed shows why
 each resident voted.
 
-While a drought, winter or harvest changes food output, each worker keeps the fraction
-that rounding would drop and adds it to their next work. A forager in a severe drought
+While a drought, winter, harvest or storm changes food output, each worker keeps the
+exact fraction that rounding would drop and adds it to their next work. Stacked events
+multiply, and the fraction is never rounded, so five stacked severe droughts still add up
+to the right total over thousands of works. A forager in a severe drought
 (2 x 0.3 = 0.6 per work) therefore finds 3 food every 5 sessions instead of none, so the
 advertised percentage holds on average.
 

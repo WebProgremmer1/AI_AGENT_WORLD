@@ -1,11 +1,19 @@
 """State of the 2D village. Plain data: only the engine changes it (spec §2 rule 1)."""
 
 import tomllib
+from fractions import Fraction
 from importlib import resources
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PlainSerializer,
+    PlainValidator,
+    PrivateAttr,
+    model_validator,
+)
 
 from civilization.village.world_events import EnvironmentEvent
 
@@ -14,6 +22,17 @@ ITEMS: tuple[str, ...] = ("food", "wood", "tools")
 
 
 RESOURCES = (*ITEMS, "stone")
+
+
+def _remainder(value: object) -> Fraction:
+    result = Fraction(str(value)) if isinstance(value, (int, str)) else value
+    if not isinstance(result, Fraction) or not 0 <= result < 1:
+        raise ValueError("a food remainder is a fraction from 0 up to 1")
+    return result
+
+
+# An exact fraction of a food unit, saved as text such as "3/10" so it never loses precision.
+FoodRemainder = Annotated[Fraction, PlainValidator(_remainder), PlainSerializer(str)]
 
 
 class Rules(BaseModel):
@@ -224,9 +243,11 @@ class Citizen(BaseModel):
     last_summary: str = ""
     return_job: str | None = None
     harvested_today: int = 0
-    # Thousandths of a food left over from work under changed conditions (a drought,
-    # winter or harvest), so fractional output adds up instead of being rounded away.
+    # Food left over from work under changed conditions (a drought, winter, harvest or
+    # storm), so fractional output adds up instead of being rounded away. Rules version 2
+    # kept it in thousandths (food_carry); version 3 keeps it exact (food_remainder).
     food_carry: int = Field(0, ge=0, lt=1000)
+    food_remainder: FoodRemainder = Fraction(0)
     messages_sent_today: int = 0
     seen_message_id: int = 0  # messages up to this id were shown to the policy
 
