@@ -145,6 +145,11 @@ def main(argv: list[str] | None = None) -> int:
     village_parser.add_argument(
         "--pass-after", type=int, default=120, help="first_contact opening tick"
     )
+    village_parser.add_argument(
+        "--contact-village",
+        default="ten_citizens",
+        help="first_contact: bundled village copied for each side (ten_citizens: 20 residents)",
+    )
     village_parser.add_argument("--riverside-food", type=int, default=14)
     village_parser.add_argument("--hill-food", type=int, default=5)
     village_parser.add_argument("--riverside-wood", type=int, default=10)
@@ -218,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.hill_food,
                 args.riverside_wood,
                 args.hill_wood,
+                args.contact_village,
             )
         run_village(args.host, args.port, args.ticks, args.policy, args.load, village=scenario)
     return 0

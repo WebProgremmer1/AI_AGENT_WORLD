@@ -12,3 +12,10 @@ def test_second_village_has_its_own_groups():
         g = v.groups[gid]
         assert g.leader.startswith("hill_") and g.store_door in v.buildings
         assert all(m.startswith("hill_") and v.citizens[m].group == gid for m in g.members)
+
+
+def test_ten_citizen_villages_give_twenty_residents_with_distinct_names():
+    v = first_contact.build(120, 14, 5, 10, 30, base_village="ten_citizens")
+    assert len(v.citizens) == 20
+    names = [c.name for c in v.citizens.values()]
+    assert len(set(names)) == 20

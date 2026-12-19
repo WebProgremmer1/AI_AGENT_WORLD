@@ -60,16 +60,36 @@ class FirstContact(BaseModel):
         ) or place.id in self.landmarks.get(cid, [])
 
 
+# Names for the second village's residents: the original five, or a longer list for
+# bigger villages, chosen so they never repeat a bundled resident's name.
+HILL_NAMES = ["Maya", "Noah", "Ava", "Leo", "Iris"]
+LARGE_HILL_NAMES = [
+    "Noah", "Ava", "Mila", "Owen", "Ruth", "Elias", "Lena", "Tomas", "Hana", "Jonah",
+    "Clara", "Milo", "Freya", "Isaac", "Lucia", "Viktor", "Esme", "Rafael", "Greta", "Anton",
+]  # fmt: skip
+
+
 def build(
-    open_tick: int, west_food: int, east_food: int, west_wood: int, east_wood: int
+    open_tick: int,
+    west_food: int,
+    east_food: int,
+    west_wood: int,
+    east_wood: int,
+    base_village: str = "default",
 ) -> "Village":
+    """Two copies of `base_village` either side of a closed mountain pass."""
     from civilization.village.model import Building, Obstacle, Village, load_village
 
-    base = load_village()
-    other = load_village()
+    base = load_village(base_village)
+    other = load_village(base_village)
     offset = base.width + 5
     middle = base.width + 2
-    y = base.height // 2
+    # The pass row: the open row nearest the middle where both trail tiles are walkable.
+    y = min(
+        (row for row in range(base.height)
+         if base.walkable((base.width - 1, row)) and other.walkable((0, row))),
+        key=lambda row: (abs(row - base.height // 2), row),
+    )  # fmt: skip
     west = base.model_dump()
     for b in other.buildings.values():
         new = b.model_dump() | {
@@ -83,7 +103,9 @@ def build(
         west["jobs"][f"hill_{job}"] = specification.model_dump() | {
             "workplace": f"hill_{specification.workplace}",
         }
-    names = ["Maya", "Noah", "Ava", "Leo", "Iris"]
+    names = HILL_NAMES if len(other.citizens) <= len(HILL_NAMES) else LARGE_HILL_NAMES
+    if len(other.citizens) > len(names):
+        raise ValueError(f"first contact supports at most {len(names)} residents per village")
     for index, c in enumerate(other.citizens.values()):
         new = c.model_dump() | {
             "id": f"hill_{c.id}",
