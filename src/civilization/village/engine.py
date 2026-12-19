@@ -106,6 +106,11 @@ class VillageEngine:
         self._still_valid: dict[str, Callable[[Dilemma], str | None]] = {}
         # citizen -> (answer in flight, tick asked, dilemma id)
         self._pending_answers: dict[str, tuple[Future[tuple[str, str]], int, int]] = {}
+        self.register(
+            "help",
+            lambda d: groups.help_valid(self, d),
+            lambda d, option: groups.help_apply(self, d, option),
+        )
 
     # --- public ---------------------------------------------------------------
 
@@ -126,6 +131,8 @@ class VillageEngine:
         self._expire_offers()
         if v.tick % v.rules.ticks_per_day == 0:
             self._day_boundary(order)
+            if self.rules_version >= 4:
+                groups.expire_requests(self)
             self._start_reflections(order)
         self._collect_reflections()
         for cid in order:
@@ -273,6 +280,13 @@ class VillageEngine:
         return Observation(
             rules_version=self.rules_version,
             my_group=group.model_copy(deep=True) if group else None,
+            my_help_requests=[
+                r.model_copy()
+                for r in v.help_requests
+                if self.rules_version >= 4
+                and r.asker == cid
+                and (not r.answered or r.tick // v.rules.ticks_per_day == v.day)
+            ],
             community=v.community(),
             voted=cid in v.votes,
             available={

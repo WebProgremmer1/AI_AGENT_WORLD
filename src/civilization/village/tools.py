@@ -156,6 +156,13 @@ ACTION_TOOLS: list[ToolSpec] = [
         food=_integer("Food to deposit, 1 or more."),
     ),
     _tool(
+        "ask_for_help",
+        "Ask one villager for food. They decide whether to help; if they do not answer by "
+        "the end of tomorrow it counts as a refusal. You may have one open request at a time.",
+        to=_string("Citizen id."),
+        food=_integer("Food you ask for, 1 to 3."),
+    ),
+    _tool(
         "give_gift",
         "Give goods to someone next to you, asking nothing in return.",
         recipient_id=_string("Citizen id."),

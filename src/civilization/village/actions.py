@@ -149,6 +149,15 @@ class Deposit(BaseModel):
     food: int = Field(ge=1)
 
 
+class AskForHelp(BaseModel):
+    """Ask one villager for food. They answer when they next decide; no answer by the end
+    of the next day counts as a refusal."""
+
+    type: Literal["ask_for_help"] = "ask_for_help"
+    to: str
+    food: int = Field(1, ge=1, le=3)
+
+
 AnyAction = (
     MoveTo
     | Work
@@ -172,6 +181,7 @@ AnyAction = (
     | GiveGift
     | DrawRation
     | Deposit
+    | AskForHelp
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

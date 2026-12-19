@@ -229,6 +229,17 @@ class Group(BaseModel):
     history: list[int] = []
 
 
+class HelpRequest(BaseModel):
+    """One villager's request for food to another (rules version 4)."""
+
+    id: int
+    asker: str
+    helper: str
+    food: int = Field(ge=1)
+    tick: int
+    answered: bool = False
+
+
 class Needs(BaseModel):
     hunger: int = Field(0, ge=0, le=100)  # 0 = full, 100 = starving
     energy: int = Field(100, ge=0, le=100)
@@ -335,6 +346,8 @@ class Village(BaseModel):
     groups: dict[str, Group] = {}
     dilemmas: list[Dilemma] = []  # posed and not yet answered (rules version 4)
     next_dilemma_id: int = 1
+    help_requests: list[HelpRequest] = []  # rules version 4
+    next_help_id: int = 1
     jobs: dict[str, Job] = {}  # empty means the default jobs (also for saves from before jobs)
     # Ids of offers and agreements that may still be open, in creation order. Not saved.
     _open_ids: "OpenIdCache" = PrivateAttr(default_factory=lambda: OpenIdCache())

@@ -76,6 +76,15 @@ class RelationshipBook(BaseModel):
                     f"{giver} gave me {what.describe()} as a gift",
                 )
             )
+        elif event.type == "help_given" and event.actor and event.target:
+            helper = village.citizens[event.actor].name
+            reason = f"{helper} gave me food when I asked"
+            planned.append((event.target, event.actor, "affinity", r.gift_affinity, reason))
+            planned.append((event.target, event.actor, "trust", 2, reason))
+        elif event.type == "help_refused" and event.actor and event.target:
+            helper = village.citizens[event.actor].name
+            reason = f"{helper} would not help when I asked"
+            planned.append((event.target, event.actor, "affinity", -2, reason))
         elif event.type == "trade_accepted" and event.actor and event.target:
             offer = village.offers.get(str(event.data.get("offer_id", "")))
             if offer is not None:

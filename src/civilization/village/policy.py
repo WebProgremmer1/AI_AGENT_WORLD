@@ -18,6 +18,7 @@ from typing import Protocol
 from civilization.village.actions import (
     AcceptTrade,
     AnswerContract,
+    AskForHelp,
     CancelTrade,
     Consume,
     Contribute,
@@ -126,6 +127,8 @@ class RoutinePolicy:
             return Decision(action=Consume(amount=1), summary="I'm hungry, so I eat.")
         if group_move := self._group_store(obs):
             return group_move
+        if plea := self._ask_for_help(obs):
+            return plea
         if me.needs.energy < rules.min_work_energy + rules.work_energy_cost:
             if obs.location != me.home:
                 return Decision(action=MoveTo(destination_id=me.home), summary="Tired; going home.")
@@ -190,6 +193,36 @@ class RoutinePolicy:
         if obs.location != work_site:
             return Decision(action=MoveTo(destination_id=work_site), summary="Heading to work.")
         return Decision(action=Work(), summary="Working.")
+
+    @staticmethod
+    def _ask_for_help(obs: Observation) -> Decision | None:
+        """Version 4: hungry with nothing to eat, ask my group's leader first, then the
+        villager I like best. One open request at a time, never the same person twice a day."""
+        me = obs.me
+        if (
+            obs.rules_version < 4
+            or me.needs.hunger < obs.rules.hungry_at
+            or me.count("food")
+            or any(not r.answered for r in obs.my_help_requests)
+        ):
+            return None
+        asked = {r.helper for r in obs.my_help_requests}
+        others = sorted(p.id for p in obs.citizens if p.id != me.id)
+        order: list[str] = []
+        group = obs.my_group
+        if group is not None and group.leader != me.id and group.leader in others:
+            order.append(group.leader)
+        order += sorted(
+            others,
+            key=lambda cid: -(obs.relationships[cid].affinity if cid in obs.relationships else 0),
+        )
+        target = next((cid for cid in order if cid not in asked), None)
+        if target is None:
+            return None
+        return Decision(
+            action=AskForHelp(to=target, food=1),
+            summary="(scripted) Hungry with nothing to eat, so I ask for help.",
+        )
 
     @staticmethod
     def _group_store(obs: Observation) -> Decision | None:

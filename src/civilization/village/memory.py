@@ -35,6 +35,9 @@ SALIENCE: dict[str, float] = {
     "trade_cancelled": 0.4,
     "trade_expired": 0.5,
     "went_hungry": 0.8,
+    "help_requested": 0.6,
+    "help_given": 0.85,
+    "help_refused": 0.85,
     "environment_started": 0.9,
     "environment_ended": 0.9,
     "message_delivered": 0.6,
@@ -327,6 +330,28 @@ def _describe(
         else:
             text = f"{other}'s offer {offer.id} to me expired before I answered."
         return text, "personally_observed", details
+    if kind in ("help_requested", "help_given", "help_refused"):
+        food = int(event.data.get("food", 0))
+        details["food"] = food
+        if kind == "help_requested":
+            if cid == actor:
+                return f"I asked {other} for {food} food.", "personally_observed", details
+            return f"{other} asked me for {food} food.", "personally_observed", details
+        if kind == "help_given":
+            if cid == actor:
+                return f"I gave {other} {food} food when asked.", "personally_observed", details
+            return f"{other} gave me {food} food when I asked.", "personally_observed", details
+        if event.data.get("timeout"):
+            details["timeout"] = 1
+            text = (
+                f"I never answered {other}'s request for help."
+                if cid == actor
+                else f"{other} never answered my request for help."
+            )
+            return text, "personally_observed", details
+        if cid == actor:
+            return f"I refused to help {other}.", "personally_observed", details
+        return f"{other} refused to help me.", "personally_observed", details
     if kind in PUBLIC:
         env_id = event.data.get("env_id")
         env = next((e for e in village.environment if e.id == env_id), None)
@@ -351,6 +376,8 @@ def _tags(event: Event, details: dict[str, int | str]) -> list[str]:
         tags.add("trade")
     elif kind == "gift_given":
         tags.add("gift")
+    elif kind.startswith("help_"):
+        tags.add("help")
     elif kind.startswith("message_"):
         tags.add("message")
     elif kind in ("went_hungry", "daily_meal", "consumed"):

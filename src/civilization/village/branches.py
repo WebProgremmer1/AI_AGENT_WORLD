@@ -136,7 +136,7 @@ def strip_newer_fields(actual: dict, version: int) -> None:
     """Drop fields added by rules versions after `version`; the recording lacks them."""
     village = actual["village"]
     if version < 4:
-        for key in ("groups", "dilemmas", "help_requests", "next_dilemma_id"):
+        for key in ("groups", "dilemmas", "help_requests", "next_dilemma_id", "next_help_id"):
             village.pop(key, None)
     for citizen in village["citizens"].values():
         if version < 4:
