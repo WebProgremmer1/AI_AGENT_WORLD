@@ -72,6 +72,9 @@ class Observation(BaseModel):
     community: dict = {}
     voted: bool = False
     available: dict[str, str] = {}
+    clan_knowledge: dict | None = None
+    clan_statements: dict[int, list[str]] = {}
+    clan_diplomacy: list[str] = []
     my_offers: list[TradeOffer] = []  # my pending offers
     relationships: dict[str, Relationship] = {}  # my own view of others (last changes only)
     active_events: list[EnvironmentEvent] = []  # public conditions everyone knows about

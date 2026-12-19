@@ -20,11 +20,13 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, contracts, groups, justice, sides
+from civilization.village import community, conflict, contracts, groups, justice, sides
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
     CancelTrade,
+    ClanDiplomacy,
+    ClanStatement,
     Consume,
     CounterTrade,
     Decision,
@@ -147,12 +149,16 @@ class VillageEngine:
         order = self.turn_order()
         for cid in order:
             self._advance(v.citizens[cid])
+        if v.politics.dispute is not None:
+            conflict.expire_control(self)
+            conflict.share(self)
         self._deliver_messages()
         self._expire_offers()
         if v.tick % v.rules.ticks_per_day == 0:
             self._day_boundary(order)
             if self.rules_version >= 4:
                 groups.expire_requests(self)
+            conflict.daily(self)
             self._start_reflections(order)
         self._collect_reflections()
         for cid in order:
@@ -314,6 +320,9 @@ class VillageEngine:
                 and (not r.answered or r.tick // v.rules.ticks_per_day == v.day)
             ],
             community=v.community(),
+            clan_knowledge=conflict.citizen_view(self, cid) if v.politics.dispute else None,
+            clan_statements=conflict.statement_options(self, cid),
+            clan_diplomacy=conflict.diplomacy_options(self, cid),
             voted=cid in v.votes,
             available={
                 "work": self.validate(me, Work()) or "ready",
@@ -397,6 +406,7 @@ class VillageEngine:
                 "meal_cost": v.rules.daily_food + int(v.winter and not v.sheltered),
             },
             "population": len(v.citizens),
+            "clan_politics": conflict.observer_view(self),
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
             "open_offers": len(v.open_offers()),
@@ -446,6 +456,7 @@ class VillageEngine:
             "role": role,
             "knowledge": self._knowledge(cid),
             "location": here.id if here else None,
+            "clan_knowledge": conflict.citizen_view(self, cid),
             "relationships": relationships,
             "memories": {
                 "working": [
@@ -510,6 +521,8 @@ class VillageEngine:
                     community.introduce(self, event)
                     event.status = "ended"
                     event.end_tick = v.tick
+                if event.type == "storm":
+                    conflict.storm_damage(self)
                 if event.type == "wood_shortage":
                     v.woodlot_stock = int(v.woodlot_stock * event.parameters["woodlot_fraction"])
                 self._log("environment_started", None, event.public_description, env_id=event.id)
@@ -644,6 +657,14 @@ class VillageEngine:
     def _decide(self, c: Citizen) -> None:
         if c.id not in self._pending and self._answer_dilemma(c):
             return
+        if c.activity.type == "idle" and (destination := conflict.duty_site(self, c.id)):
+            if c.tile == self.village.buildings[destination].door:
+                self._apply(c, Wait(duration=1), "On clan duty")
+                return
+            travel = MoveTo(destination_id=destination)
+            if self.validate(c, travel) is None:
+                self._apply(c, travel, "Travelling on clan duty")
+                return
         if self.executor is None:
             decision = self.policies[c.id].decide(self._observe_for_decision(c))
             if not isinstance(decision, Decision):
@@ -911,6 +932,16 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, ClanDiplomacy):
+            if action.choice not in conflict.diplomacy_options(self, c.id):
+                return "that diplomatic choice is not available to you"
+            return None
+        if isinstance(action, ClanStatement):
+            if action.statement not in conflict.statement_options(self, c.id).get(
+                action.incident, []
+            ):
+                return "that statement is not available to you"
+            return None
         if isinstance(action, community.CivicAction):
             return community.validate(v, c, action)
         if isinstance(action, groups.GroupAction):
@@ -994,6 +1025,8 @@ class VillageEngine:
         if isinstance(action, CounterTrade):
             return self._check_terms(c, action.gives, action.requests)
         proposer = v.citizens[offer.proposer]  # AcceptTrade
+        if conflict.trade_suspended(self, c.id, proposer.id):
+            return "trade between the warring clans is suspended without a ceasefire"
         return (
             self._check_near(c, offer.proposer)
             or self._lacks(proposer, offer.gives, f"{proposer.name} no longer has")
@@ -1057,7 +1090,11 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, community.CivicAction):
+        if isinstance(action, ClanDiplomacy):
+            conflict.apply_diplomacy(self, c.id, action.choice)
+        elif isinstance(action, ClanStatement):
+            conflict.apply_statement(self, c.id, action.incident, action.statement)
+        elif isinstance(action, community.CivicAction):
             community.apply(self, c, action, why)
         elif isinstance(action, groups.GroupAction):
             groups.apply(self, c, action, why)
@@ -1304,6 +1341,16 @@ class VillageEngine:
     def _missing_inputs(self, c: Citizen) -> str | None:
         job = self.village.job_of(c.id)
         v = self.village
+        dispute = v.politics.dispute
+        if dispute:
+            if dispute.injury_until.get(c.id, 0) > v.tick:
+                return "recovering from an injury"
+            if (
+                job.workplace == dispute.location
+                and dispute.controller
+                and v.politics.membership.get(c.id) != dispute.controller
+            ):
+                return "another clan controls the workplace"
         if v.storm and v.buildings[job.workplace].kind == "workshop":
             return "the workshop is storm-damaged"
         if job.service == "merchant":
@@ -1400,6 +1447,7 @@ class VillageEngine:
 
     def _on_event(self, event: Event) -> None:
         """Every logged event passes through here once: relationships (and memory) update."""
+        conflict.observe_exchange(self, event)
         self.relationships.apply_event(event, self.village, self.memory)
         self.memory.record_event(event, self.village)
         if event.type == "ruling_announced" and self.rules_version >= 4:

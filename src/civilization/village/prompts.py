@@ -124,6 +124,15 @@ def turn_prompt(obs: Observation) -> str:
     if r.forest_limit:
         lines.append(f"Your forest allowance today: {r.forest_limit - me.harvested_today} left.")
     lines.append("Local checks: " + ", ".join(f"{k} — {v}" for k, v in obs.available.items()))
+    if obs.clan_knowledge:
+        lines.append(f"Your clan and accounts you know: {obs.clan_knowledge}")
+    for incident, options in obs.clan_statements.items():
+        lines.append(
+            f"Incident {incident}: a food store was damaged. "
+            f"Available statements: {', '.join(options)}."
+        )
+    if obs.clan_diplomacy:
+        lines.append("Your diplomatic options: " + ", ".join(obs.clan_diplomacy))
     public = obs.community
     if public:
         lines.append(

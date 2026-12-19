@@ -158,6 +158,17 @@ class AskForHelp(BaseModel):
     food: int = Field(1, ge=1, le=3)
 
 
+class ClanStatement(BaseModel):
+    type: Literal["clan_statement"] = "clan_statement"
+    incident: int = Field(ge=0)
+    statement: Literal["accuse", "suspect", "testify", "mislead", "withhold"]
+
+
+class ClanDiplomacy(BaseModel):
+    type: Literal["clan_diplomacy"] = "clan_diplomacy"
+    choice: Literal["demand", "reject", "declare", "peace", "accept", "ceasefire"]
+
+
 AnyAction = (
     MoveTo
     | Work
@@ -182,6 +193,8 @@ AnyAction = (
     | DrawRation
     | Deposit
     | AskForHelp
+    | ClanStatement
+    | ClanDiplomacy
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

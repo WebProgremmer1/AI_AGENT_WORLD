@@ -209,3 +209,17 @@ body { background:#e8e9da; color:#283d33; }
 .camera-bar button { background:transparent; color:#fff2d6; border:0; padding:5px 9px; }
 .camera-bar button:hover,.camera-bar button:focus-visible { background:#517360; }
 [hidden],#world[hidden] { display:none!important; }
+
+.clan-speech {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 2;
+  max-width: min(26rem, 75%);
+  margin: 0;
+  padding: .5rem .8rem;
+  border-radius: .7rem;
+  background: #fff6dd;
+  color: #2c321f;
+  pointer-events: none;
+}
