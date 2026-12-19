@@ -50,7 +50,8 @@ PRESETS["storm", "mild"] = {"food_yield_multiplier": 0.3, "field_energy_multipli
 #   1: food output rounded down (the published Milestone 4 rules)
 #   2: under changed weather, the rounded-off fraction carried in thousandths
 #   3: the fraction carried exactly; storms cut food yields and make field work harder
-RULES_VERSION = 3
+#   4: groups, help, theft, rulings, changing sides
+RULES_VERSION = 4
 LEGACY_PRESETS = {("storm", "mild"): {}}  # versions 1 and 2
 
 

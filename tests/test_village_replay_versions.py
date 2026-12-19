@@ -42,7 +42,7 @@ def test_new_recordings_note_their_rules_and_replay(tmp_path):
 
     storm_comparison(tmp_path)
     data = read_save(tmp_path, "storm-event")
-    assert data["branch"]["rules_version"] == RULES_VERSION == 3
+    assert data["branch"]["rules_version"] == RULES_VERSION == 4
     assert data["village"]["environment"][0]["parameters"]["food_yield_multiplier"] == 0.3
     assert replay(tmp_path, "storm-event")["tick"] == 110
 

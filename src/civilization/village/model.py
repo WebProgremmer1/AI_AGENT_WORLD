@@ -206,6 +206,10 @@ class Traits(BaseModel):
     ambition: float = Field(ge=0, le=1)
     risk_tolerance: float = Field(ge=0, le=1)
     curiosity: float = Field(ge=0, le=1)
+    greed: float = Field(0.5, ge=0, le=1)
+    honesty: float = Field(0.5, ge=0, le=1)
+    loyalty: float = Field(0.5, ge=0, le=1)
+    fairness: float = Field(0.5, ge=0, le=1)
 
 
 class Needs(BaseModel):

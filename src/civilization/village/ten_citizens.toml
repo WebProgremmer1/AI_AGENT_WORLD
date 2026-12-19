@@ -154,7 +154,7 @@ personality = "Generous, sociable, community-minded"
 long_term_goal = "Maintain a stable food supply and build durable relationships."
 current_goal = "Produce enough food for the next few days."
 inventory = { food = 3, tools = 1 }
-traits = { generosity = 0.85, sociability = 0.8, ambition = 0.35, risk_tolerance = 0.45, curiosity = 0.5 }
+traits = { generosity = 0.85, sociability = 0.8, ambition = 0.35, risk_tolerance = 0.45, curiosity = 0.5, greed = 0.2, honesty = 0.8, loyalty = 0.8, fairness = 0.75 }
 
 [[citizens]]
 id = "arthur"
@@ -166,7 +166,7 @@ personality = "Suspicious, independent, risk-averse"
 long_term_goal = "Build a substantial personal stockpile and minimize dependencies."
 current_goal = "Gather wood for my stockpile."
 inventory = { food = 3, wood = 1 }
-traits = { generosity = 0.3, sociability = 0.25, ambition = 0.45, risk_tolerance = 0.15, curiosity = 0.3 }
+traits = { generosity = 0.3, sociability = 0.25, ambition = 0.45, risk_tolerance = 0.15, curiosity = 0.3, greed = 0.55, honesty = 0.5, loyalty = 0.3, fairness = 0.45 }
 
 [[citizens]]
 id = "oliver"
@@ -178,7 +178,7 @@ personality = "Ambitious, competitive, self-interested"
 long_term_goal = "Accumulate resources and become the most successful producer and trader."
 current_goal = "Turn my wood into tools."
 inventory = { food = 3, wood = 2 }
-traits = { generosity = 0.25, sociability = 0.5, ambition = 0.9, risk_tolerance = 0.6, curiosity = 0.55 }
+traits = { generosity = 0.25, sociability = 0.5, ambition = 0.9, risk_tolerance = 0.6, curiosity = 0.55, greed = 0.8, honesty = 0.3, loyalty = 0.3, fairness = 0.35 }
 
 [[citizens]]
 id = "sophie"
@@ -190,7 +190,7 @@ personality = "Curious, creative, always looking for better methods"
 long_term_goal = "Discover more efficient ways of working and share what works."
 current_goal = "Learn how the farm and the village trade work."
 inventory = { food = 3, tools = 1 }
-traits = { generosity = 0.55, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.6, curiosity = 0.9 }
+traits = { generosity = 0.55, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.6, curiosity = 0.9, greed = 0.35, honesty = 0.7, loyalty = 0.55, fairness = 0.65 }
 
 [[citizens]]
 id = "henry"
@@ -202,7 +202,7 @@ personality = "Cautious, hard-working, loyal"
 long_term_goal = "Keep my household secure and stand by those who treat me fairly."
 current_goal = "Gather wood and keep a small reserve."
 inventory = { food = 3, wood = 1 }
-traits = { generosity = 0.5, sociability = 0.4, ambition = 0.4, risk_tolerance = 0.25, curiosity = 0.35 }
+traits = { generosity = 0.5, sociability = 0.4, ambition = 0.4, risk_tolerance = 0.25, curiosity = 0.35, greed = 0.35, honesty = 0.8, loyalty = 0.9, fairness = 0.7 }
 
 [[obstacles]]
 kind = "water"
@@ -236,7 +236,7 @@ personality = "Observant and patient"
 long_term_goal = "Map the most reliable berry patches."
 current_goal = "Secure food and start work."
 inventory = { food = 4 }
-traits = { generosity = 0.5, sociability = 0.6, ambition = 0.3, risk_tolerance = 0.8, curiosity = 0.9 }
+traits = { generosity = 0.5, sociability = 0.6, ambition = 0.3, risk_tolerance = 0.8, curiosity = 0.9, greed = 0.3, honesty = 0.75, loyalty = 0.5, fairness = 0.7 }
 
 [[citizens]]
 id = "felix"
@@ -248,7 +248,7 @@ personality = "Methodical and thrifty"
 long_term_goal = "Build a reserve for lean seasons."
 current_goal = "Secure food and start work."
 inventory = { food = 1, wood = 1 }
-traits = { generosity = 0.4, sociability = 0.3, ambition = 0.3, risk_tolerance = 0.2, curiosity = 0.8 }
+traits = { generosity = 0.4, sociability = 0.3, ambition = 0.3, risk_tolerance = 0.2, curiosity = 0.8, greed = 0.6, honesty = 0.7, loyalty = 0.4, fairness = 0.6 }
 
 [[buildings]]
 id = "home_oak"
@@ -270,7 +270,7 @@ personality = "Precise and outspoken"
 long_term_goal = "Keep the workshop supplied with wood."
 current_goal = "Secure food and start work."
 inventory = { food = 3, wood = 2 }
-traits = { generosity = 0.6, sociability = 0.2, ambition = 0.5, risk_tolerance = 0.7, curiosity = 0.6 }
+traits = { generosity = 0.6, sociability = 0.2, ambition = 0.5, risk_tolerance = 0.7, curiosity = 0.6, greed = 0.4, honesty = 0.9, loyalty = 0.4, fairness = 0.85 }
 
 [[citizens]]
 id = "sam"
@@ -282,7 +282,7 @@ personality = "Practical and outgoing"
 long_term_goal = "Find dependable buyers for fresh produce."
 current_goal = "Secure food and start work."
 inventory = { food = 3, tools = 1 }
-traits = { generosity = 0.4, sociability = 0.3, ambition = 0.6, risk_tolerance = 0.5, curiosity = 0.2 }
+traits = { generosity = 0.4, sociability = 0.3, ambition = 0.6, risk_tolerance = 0.5, curiosity = 0.2, greed = 0.55, honesty = 0.45, loyalty = 0.6, fairness = 0.5 }
 
 [[buildings]]
 id = "home_elm"
@@ -304,4 +304,4 @@ personality = "Resourceful and independent"
 long_term_goal = "Trade timber for a steady food supply."
 current_goal = "Secure food and start work."
 inventory = { food = 1, wood = 1 }
-traits = { generosity = 0.6, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.4, curiosity = 0.6 }
+traits = { generosity = 0.6, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.4, curiosity = 0.6, greed = 0.4, honesty = 0.6, loyalty = 0.35, fairness = 0.55 }

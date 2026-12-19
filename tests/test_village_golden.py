@@ -1,13 +1,15 @@
 """The three-citizen village is frozen: later refactors must not change its mock run."""
 
 import hashlib
+import tomllib
+from importlib import resources
 
 import pytest
 from village_helpers import golden_digest
 
 from civilization.village.engine import default_engine
 from civilization.village.metrics import village_metrics
-from civilization.village.model import BUNDLED_VILLAGES, load_village
+from civilization.village.model import BUNDLED_VILLAGES, Traits, load_village
 
 # Recorded once, on the engine before the M4 refactor (12 days of the mock policy).
 GOLDEN_OFFERS = {
@@ -35,8 +37,29 @@ def test_bundled_names_and_paths_load():
 
 def test_three_citizen_mock_run_is_unchanged():
     engine = default_engine(load_village("three_citizens"))
+    engine.rules_version = 3  # the golden ledger guards the version 3 rules
     engine.run(12 * 40)
     m = village_metrics(engine)
     assert m["offers_by_status"] == GOLDEN_OFFERS
     assert {c.id: c.inventory for c in engine.village.citizens.values()} == GOLDEN_INVENTORIES
     assert hashlib.sha256(repr(golden_digest(engine)).encode()).hexdigest() == GOLDEN_SHA
+
+
+def test_new_traits_default_for_old_saves():
+    traits = Traits(
+        generosity=0.5, sociability=0.5, ambition=0.5, risk_tolerance=0.5, curiosity=0.5
+    )
+    assert (traits.greed, traits.honesty, traits.loyalty, traits.fairness) == (0.5,) * 4
+
+
+def test_bundled_villagers_have_all_traits():
+    keys = {
+        "generosity", "sociability", "ambition", "risk_tolerance", "curiosity",
+        "greed", "honesty", "loyalty", "fairness",
+    }  # fmt: skip
+    for name in BUNDLED_VILLAGES:
+        path = resources.files("civilization.village") / f"{name}.toml"
+        data = tomllib.loads(path.read_text())
+        assert data["citizens"], name
+        for citizen in data["citizens"]:
+            assert set(citizen["traits"]) == keys, (name, citizen["name"])

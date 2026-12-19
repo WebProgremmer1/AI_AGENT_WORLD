@@ -274,3 +274,16 @@ def test_a_malformed_save_does_not_break_the_listing(tmp_path):
     data["village"]["rules"]["ticks_per_day"], data["village"]["tick"] = TPD, -3
     (tmp_path / "negative.json").write_text(json.dumps(data))
     assert [s["name"] for s in list_saves(tmp_path)] == ["good"]
+
+
+def test_old_live_save_runs_under_v4(tmp_path):
+    engine = played(1)
+    write_save(engine, tmp_path, "old")
+    data = read_save(tmp_path, "old")
+    for citizen in data["village"]["citizens"].values():
+        for trait in ("greed", "honesty", "loyalty", "fairness"):
+            citizen["traits"].pop(trait, None)
+    fresh, _ = build_village("mock", "three_citizens")
+    restore_engine(fresh, data)
+    fresh.run(40)
+    assert not [e for e in fresh.events if e.type.startswith("dilemma")]

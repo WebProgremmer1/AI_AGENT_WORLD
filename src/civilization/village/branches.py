@@ -131,6 +131,24 @@ def recorded_rules_version(branch: dict, source: dict) -> int:
     return 2 if any("food_carry" in c for c in citizens) else 1
 
 
+def strip_newer_fields(actual: dict, version: int) -> None:
+    """Drop fields added by rules versions after `version`; the recording lacks them."""
+    village = actual["village"]
+    if version < 4:
+        for key in ("groups", "dilemmas", "help_requests", "next_dilemma_id"):
+            village.pop(key, None)
+    for citizen in village["citizens"].values():
+        if version < 4:
+            for key in ("group", "drawn_today"):
+                citizen.pop(key, None)
+            for trait in ("greed", "honesty", "loyalty", "fairness"):
+                citizen["traits"].pop(trait, None)
+        if version < 3:
+            citizen.pop("food_remainder", None)
+        if version < 2:
+            citizen.pop("food_carry", None)
+
+
 def replay(directory: Path, name: str) -> dict:
     """Replay recorded actions in isolation. No calls, new choices or save writes."""
     from collections import deque
@@ -183,12 +201,7 @@ def replay(directory: Path, name: str) -> dict:
             citizen.pop("return_job")
         for offer in actual["village"]["offers"].values():
             offer.pop("occupations")
-    # Fields added by later rules versions were not in the recording.
-    for citizen in actual["village"]["citizens"].values():
-        if version < 3:
-            citizen.pop("food_remainder")
-        if version < 2:
-            citizen.pop("food_carry")
+    strip_newer_fields(actual, version)
     for field in ("village", "events", "decisions", "memory"):
         if saved[field] != actual[field]:
             raise ValueError(f"recorded {field} did not match the replay")
