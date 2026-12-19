@@ -209,3 +209,9 @@ trust focus and independent comparisons. Tests include model doubles, contract d
 forest competition, dawn voting, training, public meals, arrival, replay and save isolation.
 No live model run was performed. Model requests in flight are not saved. The next
 validation step is an authenticated, budgeted model run.
+
+## Crime, groups and changing sides (rules version 4) ✅ (2026-12-19)
+
+| Spec item | Where |
+|---|---|
+| Groups with food stores and rations; asking for help; theft at a store, witnesses (saw the act / saw someone near / discovered later); reports, accusations, responses and rulings (forgive, repay, bar, expel, no action) announced publicly; rival invitations and changing sides. Each consequential choice is an engine-posed dilemma with 2–4 options, answered by trait weights (scripted) or one small model call, and recorded in `answers` for replay. New games run version 4; the version 3 golden ledger (`GOLDEN_SHA`) is unchanged and a second ledger (`GOLDEN_SHA_V4`) guards version 4. A five-villager scarcity story (help refused → theft → witness/discovery → ruling → side switch) is a test. | `groups.py`, `justice.py`, `sides.py`, `dilemmas.py`, `tests/test_village_story.py`, [m4-expansion.md](m4-expansion.md#crime-groups-and-changing-sides) |

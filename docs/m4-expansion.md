@@ -120,3 +120,82 @@ full interval fits within twelve days. The food estimate assumes equal sharing a
 daily rations. Unequal distribution can still cause missed meals.
 
 Run `uv run pytest -q` to repeat regression tests. The canvas test uses Node when available.
+
+## Crime, groups and changing sides
+
+Rules version 4 (`RULES_VERSION = 4`). New games in every village run these rules;
+everything below is gated by `engine.rules_version >= 4`.
+
+### Rules
+
+- **Groups.** Each village file seeds groups (`[[groups]]`): a leader, members and a
+  food store at the leader's home. Members may draw one ration a day and deposit spare
+  food. Barred members may not draw; expelled ones leave the group.
+- **Help.** A hungry villager with no food can ask someone for help. The asked
+  villager chooses: give from the group store (leaders), give their own food, or refuse.
+  An unanswered request counts as refused at the end of the next day.
+- **Theft.** A hungry villager with no food at a store they may not draw from is asked,
+  at most once a day, whether to take a meal's worth, ask the store's leader, or leave.
+  The theft is a hidden event (`food_stolen`): the player sees it, villagers do not.
+- **Justice.** A witness who saw the act may tell the leader, stay silent or confront
+  the thief. A leader with a suspect (a report, their own sight, or someone whose
+  request they refused within two days) accuses; the accused admits or denies; the
+  leader rules (forgive, repay, bar for three days, expel, no action). A leader never
+  rules on themselves: that complaint is logged as `complaint_unheard`. The ruling is
+  announced to everyone (`ruling_announced`).
+- **Changing sides.** A harsh ruling (bar, expel, repay), or a request for help to
+  another group's leader, can lead that leader to invite the villager (with a gift of
+  food or without). The invitee accepts or declines. Joining is public
+  (`changed_sides`); a repayment owed to the old leader survives the move.
+
+### Dilemmas
+
+A dilemma is posed by the engine at the moments above only (never per tick), with 2–4
+options built from what the villager knows. Scripted villagers pick with a weighted
+draw from `sha256(citizen:tick:kind)`, so runs repeat exactly; every valid option keeps
+a nonzero chance. LLM villagers answer with one small tool call; an invalid answer, or
+one that arrives after the options became impossible, falls back or expires
+(`dilemma_expired`). Every answer is stored in `engine.answers`, saved, and checked by
+replay alongside the decisions.
+
+Kinds: `help`, `theft`, `report`, `response`, `ruling`, `recruit`, `join`.
+
+### Who knows what
+
+- The thief remembers the theft. Within one tile a villager **saw the act** (knows who);
+  two or three tiles away, **saw someone near the store** (no identity); further away,
+  or inside another building, nothing. The leader **discovers** missing food on the
+  next visit to the store.
+- Reports arrive as messages and are kept as reported statements, not facts.
+- Rulings and side switches are public claims: everyone learns what was decided, not
+  whether the theft happened.
+- `/api/events` omits hidden events; `/api/groups` and `/api/citizens/{id}` show groups
+  and each villager's own knowledge.
+
+### Version 4 and older recordings
+
+The version 3 reference ledger (`GOLDEN_SHA`) still runs with `rules_version = 3` and is
+unchanged. A second ledger, `GOLDEN_SHA_V4`, freezes the three-villager 480-tick run
+under version 4. Comparisons record their rules version; older recordings replay under
+the rules they were made with, and the version 4 fields are stripped before comparing.
+An older live save loads under version 4 with default traits and no groups.
+
+### Scripted weights
+
+The scripted weights are those written in Tasks 4–7 (constants and option weights in
+`groups.py`, `justice.py` and `sides.py`); **no weight was changed in Task 9**. The story
+needed scarcity, not different weights. In ordinary runs food is plentiful and no
+theft happens; under scarcity the existing weights produce the whole chain.
+
+The story test (`tests/test_village_story.py`) uses the five-villager village: two
+overlapping severe droughts and winter from tick 1 for ten days; Oliver (lowest
+honesty, no group) starts with no food at hunger `hungry_at`; Emma's Table starts with
+an empty store and Sophie's Hearth with 8 food. With both stores empty nobody has
+anything to steal; with Emma's store stocked Oliver steals there unseen before any
+leader has a reason to suspect him. With only Sophie's Hearth stocked, any stock from 2
+to 30 gives the same story: Arthur refuses Oliver (tick 7); Oliver, refused again by
+Sophie and others, takes food from Sophie's Hearth (tick 137); Henry sees it and stays
+silent; Sophie discovers the loss and accuses Oliver on motive (she had refused him);
+he denies; she bars him (tick 161); he later accepts Sophie's invitation and changes
+sides (tick 177), steals again while barred, is expelled (tick 204), and Emma invites
+him to Emma's Table, which he accepts (tick 209).

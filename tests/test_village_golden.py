@@ -26,6 +26,8 @@ GOLDEN_INVENTORIES = {
     "oliver": {"food": 12, "wood": 0, "tools": 2},
 }
 GOLDEN_SHA = "b3c736307c8726debfcdfae41e04afd834433584106de64581095e3d2691d4f5"
+# Recorded once, from the first version 4 run (groups, stores, help, theft, rulings).
+GOLDEN_SHA_V4 = "3beedd86c0737bda859bacb7de54e3bd34da34c94db49c9603fd4b7435c0d58b"
 
 
 def test_bundled_names_and_paths_load():
@@ -43,6 +45,13 @@ def test_three_citizen_mock_run_is_unchanged():
     assert m["offers_by_status"] == GOLDEN_OFFERS
     assert {c.id: c.inventory for c in engine.village.citizens.values()} == GOLDEN_INVENTORIES
     assert hashlib.sha256(repr(golden_digest(engine)).encode()).hexdigest() == GOLDEN_SHA
+
+
+def test_three_citizen_v4_run_is_frozen():
+    engine = default_engine(load_village("three_citizens"))
+    engine.rules_version = 4  # the second ledger guards the current rules
+    engine.run(12 * 40)
+    assert hashlib.sha256(repr(golden_digest(engine)).encode()).hexdigest() == GOLDEN_SHA_V4
 
 
 def test_new_traits_default_for_old_saves():
