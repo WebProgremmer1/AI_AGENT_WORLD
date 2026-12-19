@@ -393,3 +393,19 @@ def test_case_is_pinned_at_accusation_when_a_report_arrives_late():
     assert any("refused" in line for line in ruling.context)
     w = weights(ruling)
     assert w["no_action"] > w["repay"] and w["no_action"] > w["bar"]  # still weak evidence
+
+
+def test_missing_food_is_noticed_before_the_accusation_it_leads_to():
+    """A leader told of a theft before visiting the store learns that the food is gone
+    first, and does not notice the same loss again later."""
+    e = village(emma=Fixed(ruling="bar"), arthur=Fixed(report="tell_leader"))
+    put(e, "arthur", 1, 1)
+    e.run(8)
+    order = [ev.type for ev in e.events]
+    assert order.index("food_missing_noticed") < order.index("accused")
+    (noticed,) = of_type(e, "food_missing_noticed")
+    assert noticed.actor == "emma" and noticed.data["group"] == "emma_table"
+    assert e.village.groups["emma_table"].unseen_losses == []
+    put(e, "emma", 0)  # back at the store door: nothing new to notice
+    e.step()
+    assert len(of_type(e, "food_missing_noticed")) == 1

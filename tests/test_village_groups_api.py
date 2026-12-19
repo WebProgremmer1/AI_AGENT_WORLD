@@ -51,3 +51,17 @@ def test_citizen_knowledge_shows_only_their_own(tmp_path):
     assert len(arthur["traits"]) == 9
     assert (emma["group"], emma["role"]) == ("emma_table", "leader")
     assert arthur["role"] in ("member", None)
+
+
+def test_citizen_knowledge_puts_theft_and_justice_before_help(tmp_path):
+    e = ten_village(oliver=Answers("take"))
+    stolen(e)
+    for _ in range(20):  # many later refusals must not push the theft out
+        e.village.tick += 1
+        e._log("help_refused", "emma", "Emma refused to help Arthur.", target="arthur", food=1)
+    with client(e, tmp_path) as c:
+        knowledge = c.get("/api/citizens/arthur").json()["knowledge"]
+    assert len(knowledge) == 15
+    assert knowledge[0]["evidence"] == "saw_act"
+    rest = [k["tick"] for k in knowledge[1:]]
+    assert rest == sorted(rest, reverse=True)

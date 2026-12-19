@@ -41,7 +41,7 @@ from civilization.village.actions import (
 )
 from civilization.village.dilemmas import Dilemma, Option, scripted_answer
 from civilization.village.events import Event
-from civilization.village.memory import BeliefDraft, MemoryBook, ReflectionContext
+from civilization.village.memory import BeliefDraft, MemoryBook, MemoryRecord, ReflectionContext
 from civilization.village.model import Citizen, Items, Message, TradeOffer, Village
 from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
@@ -64,6 +64,8 @@ if TYPE_CHECKING:
 
 NEARBY_TILES = 3
 CONVERSATION_LENGTH = 10
+KNOWLEDGE_FIRST = {"theft", "ruling"}  # memory tags (justice events carry "theft") shown first
+KNOWLEDGE_LIMIT = 15
 
 
 POSE_FIELDS = {"subject", "group", "amount", "about_event"}
@@ -300,6 +302,7 @@ class VillageEngine:
             stores={g.id: g.store_door for g in v.groups.values()}
             if self.rules_version >= 4
             else {},
+            refused_me=sorted(groups.recent_refusers(self, cid)) if self.rules_version >= 4 else [],
             my_help_requests=[
                 r.model_copy()
                 for r in v.help_requests
@@ -462,13 +465,15 @@ class VillageEngine:
 
     def _knowledge(self, cid: str) -> list[dict]:
         """What this villager themselves remember about theft, help, rulings and changing sides.
-        Only their own memories: a villager who saw nothing has no theft entry."""
-        topics = {"theft", "help", "ruling"}
+        Only their own memories: a villager who saw nothing has no theft entry. Theft,
+        justice, rulings and changing sides come first (newest first), then help."""
         mine = [
             m
-            for m in self.memory.of(cid)
-            if topics & set(m.tags) or m.details.get("event_type") == "changed_sides"
+            for m in self.memory.of(cid)  # newest first; the sort below keeps that order
+            if ({"help"} | KNOWLEDGE_FIRST) & set(m.tags)
+            or m.details.get("event_type") == "changed_sides"
         ]
+        mine.sort(key=lambda m: not self._knowledge_first(m))
         return [
             {
                 "content": m.content,
@@ -476,8 +481,12 @@ class VillageEngine:
                 "evidence": m.details.get("evidence"),
                 "tick": m.created_tick,
             }
-            for m in mine[:15]
+            for m in mine[:KNOWLEDGE_LIMIT]
         ]
+
+    @staticmethod
+    def _knowledge_first(m: MemoryRecord) -> bool:
+        return bool(KNOWLEDGE_FIRST & set(m.tags)) or m.details.get("event_type") == "changed_sides"
 
     # --- tick phases ------------------------------------------------------------
 
@@ -904,7 +913,7 @@ class VillageEngine:
         if isinstance(action, groups.GroupAction):
             if self.rules_version < 4:
                 return "not available under these rules"
-            return groups.validate(v, c, action)
+            return groups.validate(self, c, action)
         if isinstance(action, TradeAction) and action.message:
             if error := self._check_message(c, action):
                 return error

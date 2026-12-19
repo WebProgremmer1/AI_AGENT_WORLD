@@ -150,6 +150,7 @@ def consider(engine: "VillageEngine", group: Group) -> None:
         if theft_id in group.cases or suspect is None:
             continue
         group.cases.append(theft_id)
+        _learn_of_loss(engine, group, theft_id, food)
         if suspect == leader:  # nobody rules on themselves
             complainer = v.citizens[source].name if source else "Someone"
             event = engine._log(
@@ -179,6 +180,22 @@ def consider(engine: "VillageEngine", group: Group) -> None:
             suspect=suspect, evidence=evidence, source=source, food=food
         )
         _pose_response(engine, accused, group, food, evidence, theft_id)
+
+
+def _learn_of_loss(engine: "VillageEngine", group: Group, theft_id: int, food: int) -> None:
+    """A leader told of a theft before visiting the store learns of the loss before
+    accusing anyone, and will not discover the same loss again at the store."""
+    if theft_id not in group.unseen_losses:
+        return
+    group.unseen_losses.remove(theft_id)
+    leader = engine.village.citizens[group.leader]
+    engine._log(
+        "food_missing_noticed",
+        leader.id,
+        f"{leader.name} learned that {food} food is missing from the {group.name} store.",
+        group=group.id,
+        food=food,
+    )
 
 
 def _pinned(group: Group, theft_id: int) -> tuple[Evidence, str | None]:

@@ -197,6 +197,8 @@ def test_scripted_asker_asks_its_leader_first_then_a_friend():
     assert not isinstance(policy.decide(e.observe("arthur")).action, AskForHelp)
     e.village.help_requests[0].answered = True
     e.relationships.edges["arthur->oliver"] = type(e.relationships.get("a", "b"))(affinity=30)
+    e._log("help_refused", "emma", "Emma refused to help Arthur.", target="arthur", food=1)
+    e.village.tick += e.village.rules.ticks_per_day  # one request a day: ask again tomorrow
     second = policy.decide(e.observe("arthur")).action
     assert second == AskForHelp(to="oliver", food=1)
 
@@ -222,3 +224,40 @@ def test_old_answered_requests_are_pruned_at_the_day_boundary():
     assert e.village.help_requests == []
     ask(e)  # ids keep counting up
     assert e.village.help_requests[0].id == 2
+
+
+# --- limits on asking (demo fix: help spam) ----------------------------------------
+
+
+def test_at_most_one_request_a_day_and_none_to_a_recent_refuser():
+    e = v4(emma=Answers("refuse"))
+    arthur = e.village.citizens["arthur"]
+    ask(e)
+    e.step()  # Emma refuses
+    assert e.village.help_requests[0].answered
+    assert "today" in e.validate(arthur, AskForHelp(to="oliver", food=1))
+    tpd = e.village.rules.ticks_per_day
+    e.run(tpd - e.village.tick % tpd)  # the next day
+    assert e.validate(arthur, AskForHelp(to="oliver", food=1)) is None
+    assert "refused" in e.validate(arthur, AskForHelp(to="emma", food=1))
+    e.run(2 * tpd)  # more than two days after the refusal
+    assert e.validate(arthur, AskForHelp(to="emma", food=1)) is None
+
+
+def test_scripted_asker_skips_a_recent_refuser_and_asks_once_a_day():
+    e = default_engine(load_village("three_citizens"))
+    e.rules_version = 4
+    arthur = place(e, "arthur", "market")
+    arthur.inventory["food"] = 0
+    arthur.needs.hunger = 90
+    e.village.groups["emma_table"].store_food = 0
+    policy = RoutinePolicy()
+    e._apply(arthur, policy.decide(e.observe("arthur")).action, "")
+    e.village.help_requests[0].answered = True
+    e._log("help_refused", "emma", "Emma refused to help Arthur.", target="arthur", food=1)
+    # answered, but already asked today
+    assert not isinstance(policy.decide(e.observe("arthur")).action, AskForHelp)
+    tpd = e.village.rules.ticks_per_day
+    e.village.tick += tpd  # the next day: not Emma again, so the friend
+    arthur.needs.hunger, arthur.inventory["food"] = 90, 0
+    assert policy.decide(e.observe("arthur")).action == AskForHelp(to="oliver", food=1)

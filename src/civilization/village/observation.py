@@ -66,4 +66,5 @@ class Observation(BaseModel):
     my_group: Group | None = None  # my group, its store and ration (rules version 4)
     stores: dict[str, str] = {}  # group id -> building id of its food store (rules version 4)
     my_help_requests: list[HelpRequest] = []  # open, or made today (rules version 4)
+    refused_me: list[str] = []  # who refused my requests for help lately (rules version 4)
     triggers: list[str] = []  # why I'm being asked to decide now (set by the orchestrator)

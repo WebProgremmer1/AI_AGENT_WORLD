@@ -199,16 +199,20 @@ class RoutinePolicy:
     @staticmethod
     def _ask_for_help(obs: Observation) -> Decision | None:
         """Version 4: hungry with nothing to eat, ask my group's leader first, then the
-        villager I like best. One open request at a time, never the same person twice a day."""
+        villager I like best. One open request at a time, one request a day, and never
+        someone who refused me lately."""
         me = obs.me
         if (
             obs.rules_version < 4
             or me.needs.hunger < obs.rules.hungry_at
             or me.count("food")
-            or any(not r.answered for r in obs.my_help_requests)
+            or any(
+                not r.answered or r.tick // obs.ticks_per_day == obs.day
+                for r in obs.my_help_requests
+            )
         ):
             return None
-        asked = {r.helper for r in obs.my_help_requests}
+        asked = {r.helper for r in obs.my_help_requests} | set(obs.refused_me)
         others = sorted(p.id for p in obs.citizens if p.id != me.id)
         order: list[str] = []
         group = obs.my_group

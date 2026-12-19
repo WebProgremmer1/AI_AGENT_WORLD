@@ -2,8 +2,10 @@
 
 The five-villager village under two overlapping severe droughts and winter. Oliver, the
 least honest villager, starts hungry with no food and belongs to no group. Emma's Table
-has an empty store; Sophie's Hearth holds a little food, so the one store worth taking
-from belongs to a group that has no reason yet to feed him.
+holds a little food and Sophie's Hearth a larger store: help is scarce (a villager asks
+once a day, never someone who just refused them), so the stores are what is left to take
+from. A leader never invites someone their own group has just punished, so the side
+switch must come from the rival group.
 """
 
 from civilization.village.branches import Comparison, compare, replay
@@ -13,7 +15,7 @@ from civilization.village.saves import read_save, write_save
 from civilization.village.world_events import EventRequest
 
 DAYS = 12
-STORES = {"emma_table": 0, "sophie_hearth": 8}
+STORES = {"emma_table": 3, "sophie_hearth": 16}
 
 
 def story_engine():
@@ -64,9 +66,14 @@ def test_scarcity_produces_theft_report_ruling_and_side_switch():
         for ev in events
     )
     assert witnessed or noticed
-    # The punished villager changed sides afterwards, or turned down an invitation.
+    # The punished villager changed sides afterwards (never into the group that punished
+    # them), or turned down an invitation.
     switched = any(
-        ev.type == "changed_sides" and ev.actor == suspect and ev.id > ruling.id for ev in events
+        ev.type == "changed_sides"
+        and ev.actor == suspect
+        and ev.id > ruling.id
+        and ev.data["to_group"] != group
+        for ev in events
     )
     declined = any(
         a["kind"] == "join"

@@ -21,6 +21,7 @@ RECRUIT_DAYS = 2  # a ruling this old is no longer a reason to invite
 RECRUITING_RULINGS = {"bar", "expel", "repay"}
 HARSHNESS = {"expel": 1.0, "bar": 0.7, "repay": 0.4}
 FAIR = 0.6  # fairness at which a former member blames the leader, not the one who left
+JOIN_COOLDOWN_DAYS = 3  # a villager who changed sides this recently is not asked to join
 
 
 def _trust(engine: "VillageEngine", source: str, target: str | None) -> int:
@@ -49,6 +50,8 @@ def after_ruling(engine: "VillageEngine", ruling: Event) -> None:
         leader = group.leader
         if group.id == ruling.data.get("group") or suspect in group.members or leader == suspect:
             continue
+        if _barred_recruit(engine, group, suspect):
+            continue
         if leader in v.citizens and _heard(engine, leader, ruling):
             pose_recruit(engine, group, v.citizens[suspect], ruling)
 
@@ -63,11 +66,44 @@ def after_help_request(engine: "VillageEngine", request: Event) -> None:
     for group in sorted(v.groups.values(), key=lambda g: g.id):
         if group.leader != helper or asker in group.members:
             continue
+        if _barred_recruit(engine, group, asker):
+            continue
         if any(
             d.kind == "recruit" and d.citizen == helper and d.subject == asker for d in v.dilemmas
         ):
             continue
         pose_recruit(engine, group, v.citizens[asker], request)
+
+
+def _barred_recruit(engine: "VillageEngine", group: Group, cid: str) -> bool:
+    """No invitation for someone this group just punished or keeps out of its store, nor
+    for someone who changed sides too recently to be asked to join."""
+    v = engine.village
+    if group.barred.get(cid, 0) > v.tick or recently_changed_sides(engine, cid):
+        return True
+    window = RECRUIT_DAYS * v.rules.ticks_per_day
+    for e in reversed(engine.events):
+        if v.tick - e.tick > window:
+            return False
+        if (
+            e.type == "ruling_announced"
+            and e.target == cid
+            and e.data.get("group") == group.id
+            and e.data.get("ruling") in RECRUITING_RULINGS
+        ):
+            return True
+    return False
+
+
+def recently_changed_sides(engine: "VillageEngine", cid: str) -> bool:
+    v = engine.village
+    window = JOIN_COOLDOWN_DAYS * v.rules.ticks_per_day
+    for e in reversed(engine.events):
+        if v.tick - e.tick > window:
+            return False
+        if e.type == "changed_sides" and e.actor == cid:
+            return True
+    return False
 
 
 def _heard(engine: "VillageEngine", leader: str, ruling: Event) -> bool:
@@ -119,6 +155,8 @@ def recruit_valid(engine: "VillageEngine", d: Dilemma) -> str | None:
         return "you no longer lead the group"
     if d.subject not in v.citizens or d.subject in group.members:
         return "there is nobody left to invite"
+    if _barred_recruit(engine, group, d.subject):
+        return f"{v.citizens[d.subject].name} cannot be invited now"
     return None
 
 
@@ -159,6 +197,8 @@ def pose_join(
     ruling_id: int | None,
 ) -> None:
     v = engine.village
+    if recently_changed_sides(engine, invitee.id):
+        return
     ruling = _ruling_event(engine, ruling_id)
     kind = str(ruling.data.get("ruling")) if ruling is not None else "none"
     own = v.groups.get(invitee.group or "")

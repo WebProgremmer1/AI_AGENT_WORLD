@@ -12,9 +12,10 @@ if TYPE_CHECKING:
 GroupAction = DrawRation | Deposit | AskForHelp
 
 
-def validate(v: Village, c: Citizen, a: GroupAction) -> str | None:
+def validate(engine: "VillageEngine", c: Citizen, a: GroupAction) -> str | None:
+    v = engine.village
     if isinstance(a, AskForHelp):
-        return validate_ask(v, c, a)
+        return validate_ask(engine, c, a)
     group = v.group_of(c.id)
     if group is None or c.id not in group.members:
         return "you belong to no group"
@@ -80,15 +81,44 @@ def set_membership(v: Village, cid: str, group_id: str | None) -> None:
 
 # --- asking for help ----------------------------------------------------------------
 
+HELP_REQUESTS_PER_DAY = 1
+REFUSED_DAYS = 2  # someone who refused me this recently is not asked again
 
-def validate_ask(v: Village, c: Citizen, a: AskForHelp) -> str | None:
+
+def validate_ask(engine: "VillageEngine", c: Citizen, a: AskForHelp) -> str | None:
+    v = engine.village
     if a.to == c.id:
         return "you cannot ask yourself for help"
     if a.to not in v.citizens:
         return f"there is nobody called {a.to!r}"
     if open_request(v, c.id) is not None:
         return "you already have a request for help waiting"
+    if asked_today(v, c.id):
+        return "you already asked for help today"
+    if a.to in recent_refusers(engine, c.id):
+        return f"{v.citizens[a.to].name} refused you recently"
     return None
+
+
+def asked_today(v: Village, asker: str) -> bool:
+    """Whether the asker has used up today's requests (today's are never pruned yet)."""
+    tpd = v.rules.ticks_per_day
+    today = [r for r in v.help_requests if r.asker == asker and r.tick // tpd == v.day]
+    return len(today) >= HELP_REQUESTS_PER_DAY
+
+
+def recent_refusers(engine: "VillageEngine", asker: str) -> set[str]:
+    """Who refused the asker's requests within the last REFUSED_DAYS days (refusals the
+    asker took part in, so they know of them)."""
+    v = engine.village
+    window = REFUSED_DAYS * v.rules.ticks_per_day
+    found: set[str] = set()
+    for event in reversed(engine.events):
+        if v.tick - event.tick > window:
+            break
+        if event.type == "help_refused" and event.target == asker and event.actor:
+            found.add(event.actor)
+    return found
 
 
 def open_request(v: Village, asker: str) -> HelpRequest | None:
@@ -379,7 +409,7 @@ def theft_options(engine: "VillageEngine", c: Citizen, group: Group) -> list[Opt
         amount = min(v.rules.daily_food, group.store_food)
         text = f"Take {amount} food from the {group.name} store"
         options.append(Option(id="take", text=text, weight=max(FLOOR, weight)))
-    if group.leader != c.id and open_request(v, c.id) is None:
+    if validate_ask(engine, c, _ask_leader(v, group)) is None:
         leader = v.citizens[group.leader].name
         options.append(
             Option(
@@ -390,6 +420,10 @@ def theft_options(engine: "VillageEngine", c: Citizen, group: Group) -> list[Opt
         )
     options.append(Option(id="leave", text="Leave", weight=max(FLOOR, t.honesty)))
     return options
+
+
+def _ask_leader(v: Village, group: Group) -> AskForHelp:
+    return AskForHelp(to=group.leader, food=min(3, v.rules.daily_food))
 
 
 def theft_context(engine: "VillageEngine", c: Citizen, group: Group) -> list[str]:
@@ -434,8 +468,8 @@ def theft_apply(engine: "VillageEngine", d: Dilemma, option: str) -> None:
         steal(engine, c, group, amount)
         return
     leader = group.leader
-    ask = AskForHelp(to=leader, food=min(3, v.rules.daily_food))
-    if validate_ask(v, c, ask) is not None:
+    ask = _ask_leader(v, group)
+    if validate_ask(engine, c, ask) is not None:
         engine.expire(d, f"{c.name} cannot ask {v.citizens[leader].name} for help.")
         return
     ask_for_help(engine, c, ask, "Refused at the store, so I ask its leader.")

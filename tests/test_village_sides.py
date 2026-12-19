@@ -1,5 +1,6 @@
 """Rules version 4: rival invitations and changing sides."""
 
+from civilization.village import sides
 from civilization.village.actions import Decision, Wait
 from civilization.village.dilemmas import scripted_answer
 from civilization.village.engine import VillageEngine
@@ -217,3 +218,65 @@ def test_request_to_rival_leader_prompts_recruit_but_not_from_own_member():
     set_membership(e2.village, "sophie", "sophie_hearth")
     ask(e2, "oliver", "emma")
     assert not [x for x in e2.village.dilemmas if x.kind == "recruit"]
+
+
+# --- limits on recruiting and joining (demo fix: side churn) ------------------------
+
+
+def rule_by(e, group, leader, ruling="bar"):
+    return e._log(
+        "ruling_announced",
+        leader,
+        f"{leader} ruled {ruling} on Oliver.",
+        target="oliver",
+        ruling=ruling,
+        group=group,
+    )
+
+
+def recruits(e, leader):
+    return [x for x in e.village.dilemmas if x.kind == "recruit" and x.citizen == leader]
+
+
+def test_leader_never_recruits_someone_their_own_group_just_punished():
+    e = village()
+    rule_by(e, "sophie_hearth", "sophie")  # Sophie bars Oliver
+    ask(e, "oliver", "sophie")
+    assert not recruits(e, "sophie")
+    rule(e)  # Emma rules too: Sophie still does not invite him
+    assert not recruits(e, "sophie")
+    # long after the ruling, a request is a reason again
+    e2 = village()
+    rule_by(e2, "sophie_hearth", "sophie")
+    e2.village.tick += sides.RECRUIT_DAYS * e2.village.rules.ticks_per_day + 1
+    ask(e2, "oliver", "sophie")
+    assert recruits(e2, "sophie")
+
+
+def test_leader_never_recruits_someone_barred_from_their_store():
+    e = village()
+    e.village.groups["sophie_hearth"].barred["oliver"] = 10_000
+    ask(e, "oliver", "sophie")
+    rule(e)
+    assert not recruits(e, "sophie")
+
+
+def test_no_join_choice_soon_after_changing_sides():
+    oliver = Fixed(join="decline")
+    e = village(sophie=Fixed(recruit="invite"), oliver=oliver)
+    v = e.village
+    set_membership(v, "oliver", None)
+    sides.change_sides(e, v.citizens["oliver"], v.groups["emma_table"])  # joined Emma's Table
+    rule(e)
+    e.run(4)
+    assert not seen(oliver, "join")
+
+    def offer():
+        sides.pose_join(
+            e, v.citizens["oliver"], v.citizens["sophie"], v.groups["sophie_hearth"], 0, None
+        )
+        return [x for x in v.dilemmas if x.kind == "join"]
+
+    assert not offer()
+    v.tick += sides.JOIN_COOLDOWN_DAYS * v.rules.ticks_per_day + 1
+    assert offer()
