@@ -5,6 +5,8 @@ const canvas = document.getElementById("map");
 const ctx = canvas.getContext("2d");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
+// Second-village jobs are stored as "hill_farmer"; people read just "farmer".
+const jobName = (job) => String(job || "").replace(/^hill_/, "");
 
 const state = {
   snap: null,
@@ -317,11 +319,10 @@ function render(now) {
 function timeOfDayName(snap) {
   const p = snap.time_of_day / snap.ticks_per_day;
   const name = p < 0.15 ? "Morning" : p < 0.55 ? "Day" : p < 0.7 ? "Afternoon" : p < 0.85 ? "Evening" : "Night";
-  return `${name}, tick ${snap.time_of_day} of ${snap.ticks_per_day}`;
+  return name;
 }
 
 const EVENT_NAME = { winter:"winter",storm:"storm", drought: "drought", harvest: "abundant harvest", wood_shortage: "wood shortage" };
-
 function updateActiveEvents(snap) {
   const items = (snap.active_events || []).map((e) => {
     const days = (e.end_tick - snap.tick) / snap.ticks_per_day;
@@ -330,9 +331,11 @@ function updateActiveEvents(snap) {
     return li;
   });
   $("active-events").replaceChildren(...items);
+  $("no-events").hidden = items.length > 0;
 }
 
 function renderClans(snap) {
+  const rday = (tick) => Math.floor(tick / snap.ticks_per_day);
   const politics = snap.clan_politics || {};
   const dispute = politics.dispute;
   const select = $("clan-claim");
@@ -364,6 +367,7 @@ function renderClans(snap) {
   }
   const neutral = clan === "Meadow";
   const offer = dispute?.peace_offer;
+  if (dispute && !renderClans.opened) { $("rivalry").open = true; renderClans.opened = true; }
   const pactDuty = neutral && war && dispute.defense_pact && !dispute.pact_response
     && dispute.defense_pact !== dispute.wars.at(-1).declared_by;
   const enabled = {
@@ -397,57 +401,86 @@ function renderClans(snap) {
     contribute: war && !neutral, supply: war && neutral, repair: dispute && !war,
     leave: dispute && !!actor.value && actor.value !== politics.leaders[clan],
   };
+  // Only the moves that are possible right now are shown, so the panel never offers a
+  // wall of greyed-out buttons. Disabled stays set too, for anything that reads it.
+  const shown = new Set();
   for (const button of document.querySelectorAll("[data-clan-order]")) {
-    button.disabled = !enabled[button.dataset.clanOrder];
+    const order = button.dataset.clanOrder;
+    const on = !!enabled[order];
+    button.disabled = !on;
+    if (button.closest("#clan-orders")) button.hidden = !on;
+    if (on) shown.add(order);
   }
+  // Choices a move needs appear only next to a move that needs them.
+  const needsActor = ["leadership", "vote", "guard", "escort", "stand_down", "contribute",
+    "repair", "leave", "challenge", "apologize"].some(o => shown.has(o));
+  $("clan-citizen-label").hidden = !dispute || !needsActor;
+  let anyOption = false;
+  for (const label of document.querySelectorAll("#clan-options [data-for]")) {
+    label.hidden = !label.dataset.for.split(" ").some(o => shown.has(o));
+    anyOption ||= !label.hidden;
+  }
+  $("clan-options").hidden = !anyOption;
+  $("clan-rumors").hidden = !claims.length;
   const level = dispute?.tension || 0;
-  const band = level >= 80 ? "Critical" : level >= 55 ? "Hostile" : level >= 30 ? "Uneasy" : "Peaceful";
+  const band = level >= 80 ? "about to fight" : level >= 55 ? "hostile" : level >= 30 ? "uneasy" : "calm";
+  const sides = Object.keys(politics.leaders || {}).filter(s => s !== "Meadow").join(" and ");
   $("clan-status").textContent = dispute
-    ? `${band} · ${level}/100 · ${war ? "At war" : "At peace"} · ${placeName(dispute.location)}`
-    : snap.first_contact ? "Village diplomacy begins after the first encounter."
-      : "Form clans, then schedule a storm in the experiment panel.";
+    ? `${sides} are ${war ? "at war" : band} over ${placeName(dispute.location)} (tension ${level} of 100).`
+      + (shown.size ? ` ${clan} can:` : ` ${clan} has no moves right now.`)
+    : snap.first_contact ? "The rivalry starts once people from the two villages meet."
+      : "No sides yet. Form sides, then send a storm from “Make something happen” to stir up blame.";
+  $("rivalry-summary").textContent = dispute ? (war ? "· at war" : `· ${band}`) : "· not started";
   const detail = [];
   if (offer) {
     const terms = offer.endsWith(":peace") ? ` · ${dispute.peace_terms}` : "";
     detail.push(el("p", offer.replace(":", " offered ") + terms));
   }
+  if (dispute) {
+    const roster = Object.entries(politics.membership || {}).reduce((acc, [id, side]) => {
+      (acc[side] ||= []).push(citizenName(id) + (politics.leaders[side] === id ? " (leader)" : ""));
+      return acc;
+    }, {});
+    for (const [side, names] of Object.entries(roster)) detail.push(el("p", `${side}: ${names.join(", ")}`, "roster"));
+  }
   if (dispute?.governance[clan] && !neutral) {
     const votes = Object.values(dispute.ballots[clan] || {});
-    detail.push(el("p", `${dispute.governance[clan]} rule · ${votes.filter(Boolean).length} for war · ${votes.filter(v => !v).length} against`));
+    const rule = {leader: "The leader decides", vote: "Everyone votes", council: "A council decides"}[dispute.governance[clan]];
+    detail.push(el("p", `${rule} on war: ${votes.filter(Boolean).length} for, ${votes.filter(v => !v).length} against.`));
   }
   if (dispute?.nonaggression_until > snap.tick) {
-    detail.push(el("p", `Nonaggression through tick ${dispute.nonaggression_until - 1}.`));
+    detail.push(el("p", `No-attack promise until day ${rday(dispute.nonaggression_until)}.`));
   }
   if (dispute?.defense_pact) {
     detail.push(el("p", `Meadow has a defense pact with ${dispute.defense_pact}.`));
   }
   if (dispute?.truce_until > snap.tick) {
-    detail.push(el("p", `Ceasefire through tick ${dispute.truce_until - 1}.`));
+    detail.push(el("p", `Ceasefire until day ${rday(dispute.truce_until)}.`));
   }
   const speech = $("clan-speech");
   speech.textContent = politics.speech?.message || "";
   speech.hidden = !speech.textContent;
   if (dispute?.controller) detail.push(el("p", `${dispute.controller} controls the disputed site.`));
   if (war) detail.push(el("p", Object.entries(dispute.exhaustion)
-    .map(([name, value]) => `${name} exhaustion ${value}/100`).join(" · ")));
+    .map(([name, value]) => `${name} is ${value}% worn out`).join(" · ")));
   const agreement = dispute?.agreements.at(-1);
-  if (agreement) detail.push(el("p", `Last agreement · ${agreement.term} · ${agreement.fulfilled ? "fulfilled" : "pending"}`));
+  if (agreement) detail.push(el("p", `Last agreement: ${agreement.term} (${agreement.fulfilled ? "fulfilled" : "pending"})`));
   const claim = claims[selected];
   if (claim) {
     const beliefs = Object.values(claim.beliefs);
-    const counts = ["believes", "unsure", "disbelieves"]
-      .map(stance => `${beliefs.filter(value => value === stance).length} ${stance}`);
-    detail.push(el("p", `${citizenName(claim.author)} · Tick ${claim.tick} · ${counts.join(" · ")}`));
+    const counts = [["believes", "believe it"], ["unsure", "unsure"], ["disbelieves", "don’t"]]
+      .map(([stance, word]) => `${beliefs.filter(value => value === stance).length} ${word}`);
+    detail.push(el("p", `${citizenName(claim.author)} said this on day ${rday(claim.tick)}. ${counts.join(", ")}.`));
     if (claim.derived_from !== null) {
-      detail.push(el("p", `Derived from “${claims[claim.derived_from].text}”`));
+      detail.push(el("p", `It grew out of “${claims[claim.derived_from].text}”`));
     }
     const incident = politics.incidents[claim.incident];
-    detail.push(el("p", `Observer record · ${incident.cause} · ${incident.food_lost} food lost`, "hint"));
-    for (const r of claim.receptions.slice(-8)) {
-      detail.push(el("p", `Tick ${r.tick} · ${citizenName(r.speaker)} → ${citizenName(r.listener)}`));
-    }
+    detail.push(el("p", `What really happened: ${incident.cause === "storm" ? "a storm" : "a theft"}, ${incident.food_lost} food lost.`, "truth"));
+    const told = claim.receptions.filter(r => r.speaker !== r.listener).slice(-6)
+      .map(r => `${citizenName(r.speaker)} told ${citizenName(r.listener)} (day ${rday(r.tick)})`);
+    if (told.length) detail.push(el("p", `Passed on: ${told.join(", ")}.`, "hint"));
     for (const finding of politics.findings.filter(f => f.claim === selected)) {
-      detail.push(el("p", `${citizenName(finding.actor)} found the claim ${finding.result}.`));
+      detail.push(el("p", `${citizenName(finding.actor)} looked into it: ${finding.result}.`));
     }
   }
   $("clan-detail").replaceChildren(...detail);
@@ -484,23 +517,24 @@ $("clan-perspective-open").addEventListener("click", async () => {
   const report = $("clan-perspective-report");
   const id = state.selected;
   if (!id) {
-    report.textContent = "Select a citizen on the map or in the citizen list.";
+    report.textContent = "Pick a villager first: click them on the map or on the Clans board.";
     return;
   }
   try {
     const view = await api(`/api/clans/perspective/${encodeURIComponent(id)}`);
     const lines = [el("strong", citizenName(id))];
     for (const incident of view.firsthand) {
-      lines.push(el("p", `Witnessed ${incident.cause} at ${placeName(incident.location)} · tick ${incident.tick}`));
+      lines.push(el("p", `Saw ${incident.cause === "storm" ? "storm damage" : "a theft"} at ${placeName(incident.location)} on day ${dayN(incident.tick)}`));
     }
     for (const claim of view.claims) {
-      const speakers = claim.sources.map(r => `${citizenName(r.speaker)} at tick ${r.tick}`);
-      lines.push(el("p", `${claim.text} · ${claim.stance} · ${speakers.join(", ") || "own account"}`));
+      const speakers = claim.sources.map(r => `${citizenName(r.speaker)} on day ${dayN(r.tick)}`);
+      const stance = {believes: "Believes", unsure: "Unsure about", disbelieves: "Doubts"}[claim.stance] || claim.stance;
+      lines.push(el("p", `${stance} “${claim.text}”, ${speakers.length ? `told by ${speakers.join(", ")}` : "their own words"}`));
     }
     for (const finding of view.findings) {
-      lines.push(el("p", `${citizenName(finding.investigator)} found “${finding.text}” ${finding.result}.`));
+      lines.push(el("p", `${citizenName(finding.investigator)} looked into “${finding.text}”: ${finding.result}.`));
     }
-    if (lines.length === 1) lines.push(el("p", "This citizen has no relevant accounts."));
+    if (lines.length === 1) lines.push(el("p", "They have not seen or heard anything about the rivalry."));
     report.replaceChildren(...lines);
   } catch (err) {
     showError(err);
@@ -515,47 +549,58 @@ function updateHeader(snap) {
   canvas.hidden = !!worldView && !contact;
   document.querySelector(".camera-bar").hidden = !worldView || !!contact;
   if (contact) {
+    const day = (tick) => Math.floor(tick / snap.ticks_per_day);
     const meeting = contact.first_meeting === null
-      ? "No cross-village encounter yet." : `First contact at tick ${contact.first_meeting}.`;
+      ? "The two villages have not met yet." : `They first met on day ${day(contact.first_meeting)}.`;
     const opening = contact.opened
-      ? `Mountain pass opened at tick ${contact.open_tick}.`
-      : `Mountain pass closed until tick ${contact.open_tick}.`;
+      ? `The mountain pass opened on day ${day(contact.open_tick)}.`
+      : `The mountain pass between the villages is closed until day ${day(contact.open_tick)}.`;
     const relations = contact.tension === null ? "" :
-      ` ${contact.at_war ? "At war" : "At peace"} · tension ${contact.tension}/100.`;
+      ` ${contact.at_war ? "They are at war" : "They are at peace"} (tension ${contact.tension} of 100).`;
     $("pass-status").textContent = `${opening} ${meeting}${relations}`;
     $("settlement-stocks").replaceChildren(
-      ...Object.entries(contact.settlements).map(([name, stock]) =>
-        el("p", `${name} · ${stock.citizens.length} residents · ${stock.pantry} pantry food · ${stock.food} food held · ${stock.wood}/${stock.capacity} forest wood`)
-      )
+      ...Object.entries(contact.settlements).map(([name, stock]) => {
+        const card = el("div", undefined, "settlement");
+        card.append(el("strong", name), el("span", `${stock.citizens.length} people`),
+          el("span", `${stock.pantry + stock.food} food (${stock.pantry} shared)`),
+          el("span", `${stock.wood} of ${stock.capacity} wood in the forest`));
+        return card;
+      })
     );
     const chronicle = $("contact-chronicle");
     const latest = contact.chronicle.at(-1);
     const mark = latest ? latest.join("|") : "";
     if (chronicle.dataset.last !== mark) {
       chronicle.replaceChildren(...contact.chronicle.slice().reverse().map(([tick, text]) =>
-        el("li", `Tick ${tick} · ${text}`)
+        el("li", `Day ${Math.floor(tick / snap.ticks_per_day)} · ${text}`)
       ));
       chronicle.dataset.last = mark;
     }
   }
   $("day").textContent = `Day ${snap.day}`;
   $("time-of-day").textContent = timeOfDayName(snap);
-  $("population").textContent = `${snap.population} citizens`;
+  $("population").textContent = `${snap.population} villagers`;
   const active = snap.active_events || [];
-  $("event").textContent = active.length ? active.map((e) => EVENT_NAME[e.type]).join(" and ") : "no active event";
+  const counts = {};
+  for (const e of active) counts[e.type] = (counts[e.type] || 0) + 1;
+  const names = Object.entries(counts).map(([type, n]) => {
+    const name = EVENT_NAME[type] || type.replaceAll("_", " ");
+    return n > 1 ? `${n} ${name}s` : name;
+  });
+  $("event").textContent = names.length ? names.join(" and ") : "calm weather";
   $("event").classList.toggle("active", active.length > 0);
   updateActiveEvents(snap);
-  $("woodlot").textContent = `forest: ${snap.woodlot_stock} wood, ${snap.open_offers} open ${snap.open_offers === 1 ? "offer" : "offers"}`
-    + (snap.forest_limit ? `, limit ${snap.forest_limit} per person per day` : "")
-    + (snap.model_calls ? `, ${snap.model_calls} model decisions` : "");
+  $("woodlot").textContent = `${snap.woodlot_stock} wood left in the forest`
+    + (snap.open_offers ? ` · ${snap.open_offers} trade ${snap.open_offers === 1 ? "offer" : "offers"} waiting` : "")
+    + (snap.model_calls ? ` · ${snap.model_calls} AI decisions` : "");
   const life = snap.community;
   $("village-life").textContent = [
-    `Pantry · ${life.pantry} food`, life.sharing_custom ? `Sharing custom · ${life.contributors} donors` : null,
-    life.storm ? "Workshop closed · repair with 2 wood or 1 stone" : null,
-    life.sheltered ? "Winter shelter built" : null,
-    life.ballot ? `Forest vote open · ${life.votes} ballots` : null,
-    ...life.technologies
-  ].filter(Boolean).join("   /   ");
+    `Shared pantry: ${life.pantry} food`, life.sharing_custom ? `${life.contributors} villagers donate to the pantry` : null,
+    life.storm ? "The workshop is closed until someone repairs it (2 wood or 1 stone)" : null,
+    life.sheltered ? "A winter shelter is built" : null,
+    life.ballot ? `Voting on a forest limit (${life.votes} votes so far)` : null,
+    ...life.technologies.map(t => `Knows ${t}`),
+  ].filter(Boolean).join(" · ");
   const play = $("play");
   play.textContent = snap.playing ? "Pause" : "Play";
   play.classList.toggle("playing", snap.playing);
@@ -587,13 +632,13 @@ function updateCitizenList(snap) {
       const dot = el("span", undefined, "dot");
       dot.style.background = c.color;
       const doing = el("span", "", "doing");
-      button.append(dot, el("span", `${c.name}, ${c.occupation}`, "name"), doing);
+      button.append(dot, el("span", `${c.name}, ${jobName(c.occupation)}`, "name"), doing);
       li.append(button);
       list.append(li);
       row = listRows[c.id] = { button, doing };
     }
     row.button.querySelector(".dot").style.background = c.color;
-    row.button.querySelector(".name").textContent = `${c.name}, ${c.occupation}`;
+    row.button.querySelector(".name").textContent = `${c.name}, ${jobName(c.occupation)}`;
     row.button.setAttribute("aria-pressed", String(state.selected === c.id));
     row.doing.textContent = c.activity === "moving" && c.destination ? `walking to ${placeName(c.destination)}` : ACTIVITY[c.activity];
   }
@@ -626,8 +671,11 @@ async function renderInspector() {
   }
   if (!state.snap || state.selected !== c.id) return;
   const who = el("div", undefined, "who");
-  who.append(el("strong", c.name), el("span", c.occupation));
-  const parts = [who, el("p", c.personality, "personality"), tabs()];
+  who.append(el("strong", c.name), el("span", jobName(c.occupation)));
+  const parts = [who, el("p", c.personality, "personality")];
+  const card = typeof boardCard === "function" ? boardCard(c.id) : null;
+  if (card) parts.push(clanLine(card));
+  parts.push(tabs());
   if (state.tab === "relationships") {
     box.replaceChildren(...parts, ...relationshipsView(c));
     return;
@@ -640,13 +688,14 @@ async function renderInspector() {
   if (state.tab === "decisions") {
     const history = el("div", undefined, "history");
     for (const g of c.goal_history.slice().reverse()) {
-      history.append(el("p", `#${g.id} · ${g.data.previous} · reported ${g.data.reported_status}. ${g.summary} Next event #${g.data.next_event}.`));
+      history.append(el("p", `Day ${dayN(g.tick)}: changed goal. Before: “${g.data.previous}” (${g.data.reported_status}). ${g.summary}`));
     }
     for (const d of c.decisions.slice().reverse()) {
       const a = d.decision, seen = d.observation;
-      history.append(el("strong", `Tick ${d.tick} · ${a.action.type.replaceAll("_"," ")} · #${d.event_id}`),
-        el("p", a.summary || "No summary."),el("p", d.error || "Action accepted.", d.error?"error":"hint"));
-      if (seen.inventory) history.append(el("p", `Observed at tick ${seen.tick} · ${seen.inventory.food} food · hunger ${seen.hunger} · energy ${seen.energy}. ${seen.events.join(", ")}`, "hint"));
+      history.append(el("strong", `Day ${dayN(d.tick)} · ${a.action.type.replaceAll("_"," ")}`),
+        el("p", a.summary || "No reason given."));
+      if (d.error) history.append(el("p", `Not allowed: ${d.error}`, "error"));
+      if (seen.inventory) history.append(el("p", `What they knew then: ${seen.inventory.food} food, hunger ${seen.hunger}, energy ${seen.energy}. ${seen.events.join(", ")}`, "hint"));
     }
     if (!history.children.length) history.textContent = "No decisions recorded yet.";
     box.replaceChildren(...parts,history);
@@ -662,7 +711,7 @@ async function renderInspector() {
   if (state.snap?.forest_limit) row("Forest", `${c.harvested_today} of ${state.snap.forest_limit} wood today`);
   if (c.activity.training_for) row("Studying", c.activity.training_for);
   if (c.first_contact) {
-    row("Settlement", c.first_contact.settlement);
+    if (!card) row("Village", c.first_contact.settlement);
     const contacts = c.first_contact.known_visitors.map(citizenName);
     row("Visitors met", contacts.join(", ") || "None yet");
     const reports = c.first_contact.warnings.map(citizenName);
@@ -670,16 +719,30 @@ async function renderInspector() {
   }
   const knowledge = c.clan_knowledge;
   if (knowledge?.clan) {
-    row("Clan", `${knowledge.clan} · ${knowledge.position} on war`);
-    if (knowledge.duty) row("Clan duty", knowledge.duty);
+    const view = {supports: "wants war", opposes: "against war", uncertain: "unsure about war"}[knowledge.position] || knowledge.position;
+    row("Rivalry side", `${knowledge.clan}, ${view}`);
+    if (knowledge.duty) row("War duty", knowledge.duty);
     if (knowledge.injured) row("Health", "Recovering from an injury");
     for (const incident of knowledge.firsthand) {
-      row("Firsthand", `${incident.cause} at ${placeName(incident.location)} · Tick ${incident.tick}`);
+      row("Saw", `${incident.cause === "storm" ? "storm damage" : "a theft"} at ${placeName(incident.location)}, day ${dayN(incident.tick)}`);
     }
     for (const claim of knowledge.claims) {
-      const source = claim.sources.map(r => citizenName(r.speaker)).join(", ") || "own statement";
-      row("Claim", `${claim.stance} · ${claim.text} · heard from ${source}`);
+      const source = claim.sources.map(r => citizenName(r.speaker)).join(", ");
+      const stance = {believes: "Believes", unsure: "Unsure about", disbelieves: "Doubts"}[claim.stance] || claim.stance;
+      row(stance, `“${claim.text}” ${source ? `(heard from ${source})` : "(their own words)"}`);
     }
+  }
+  if (card) {
+    const steal = {honest: "Honest", tempted: "Could be tempted to steal", corruptible: "Easily corrupted"}[card.steal_band];
+    const stay = {loyal: "loyal to their clan", steady: "fairly loyal", wavering: "might switch clans"}[card.loyalty_band];
+    row("Character", `${steal}, ${stay}`);
+    if (card.thefts) row("Stolen", `${card.thefts} ${card.thefts === 1 ? "time" : "times"}`);
+    if (card.switches) row("Switched", `${card.switches} ${card.switches === 1 ? "time" : "times"}`);
+  }
+  if (c.knowledge?.length) {
+    const ul = el("ul", undefined, "knows");
+    for (const k of c.knowledge.slice(0, 3)) ul.append(el("li", k.content));
+    row("Knows", ul);
   }
   row("Goal", c.current_goal);
   row("Life goal", c.long_term_goal);
@@ -701,31 +764,31 @@ async function renderInspector() {
   const name = (id) => state.snap?.citizens.find((x) => x.id === id)?.name || id;
   if (c.offers.length) {
     const offers = el("ul", undefined, "recent");
-    for (const o of c.offers.slice().reverse()) {
+    for (const o of c.offers.slice(-5).reverse()) {
       const goods = (b) => Object.entries(b).filter(([, n]) => n).map(([k, n]) => `${n} ${k === "tools" && n === 1 ? "tool" : k}`).join(", ");
       const give = goods(o.gives), want = goods(o.requests);
       const dir = o.proposer === c.id ? `to ${name(o.recipient)}` : `from ${name(o.proposer)}`;
-      offers.append(el("li", `${o.id} ${dir}: ${give} for ${want}. ${o.status}`, o.status === "accepted" ? "done" : ""));
+      offers.append(el("li", `${dir}: ${give} for ${want} (${o.status})`, o.status === "accepted" ? "done" : ""));
     }
-    parts.push(el("h3", "Trades", "recent-title"), offers);
+    parts.push(el("h3", "Latest trades", "recent-title"), offers);
   }
   if (c.messages.length) {
     const talk = el("ul", undefined, "recent talk");
-    for (const m of c.messages.slice().reverse()) {
+    for (const m of c.messages.slice(-5).reverse()) {
       const who = m.sender === c.id ? `to ${name(m.recipient)}` : `from ${name(m.sender)}`;
-      talk.append(el("li", `t${m.sent_tick} ${m.offer_id || ""} ${who}: “${m.text}”`));
+      talk.append(el("li", `Day ${dayN(m.sent_tick)}, ${who}: “${m.text}”`));
     }
-    parts.push(el("h3", "Conversations", "recent-title"), talk);
+    parts.push(el("h3", "Latest conversations", "recent-title"), talk);
   }
   const recent = el("ul", undefined, "recent");
-  for (const e of c.recent_events.slice().reverse()) {
-    recent.append(el("li", `t${e.tick} #${e.id} · ${e.message}`, e.success ? "" : "failed"));
+  for (const e of c.recent_events.slice(-8).reverse()) {
+    recent.append(el("li", `Day ${dayN(e.tick)} · ${e.message}`, e.success ? "" : "failed"));
   }
-  parts.push(el("h3", "Recent actions", "recent-title"), recent);
+  parts.push(el("h3", "What they did lately", "recent-title"), recent);
   box.replaceChildren(...parts);
 }
 
-const TABS = [["overview", "Overview"], ["relationships", "Relationships"], ["memory", "Memory"], ["decisions", "Decisions"]];
+const TABS = [["overview", "About"], ["relationships", "Relationships"], ["memory", "Memory"], ["decisions", "Decisions"]];
 
 function tabs() {
   const bar = el("div", undefined, "tabs");
@@ -741,11 +804,17 @@ function tabs() {
   return bar;
 }
 
+const dayN = (tick) => Math.floor(tick / (state.snap?.ticks_per_day || 40));
 const citizenName = (id) => state.snap?.citizens.find((x) => x.id === id)?.name || id;
 
 function relationshipsView(c) {
-  const out = [el("p", "Each side's own view, from what actually happened. Scores run from −100 to 100.", "hint")];
-  for (const [other, both] of Object.entries(c.relationships)) {
+  const out = [el("p", "How they feel about others, and how others feel about them. Scores run from −100 to 100.", "hint")];
+  const weight = ([, b]) => [b.toward, b.from].reduce((s, r) => s + Math.abs(r.trust) + Math.abs(r.affinity) + Math.abs(r.respect), 0);
+  const all = Object.entries(c.relationships);
+  const known = all.filter(pair => weight(pair) > 0).sort((a, b) => weight(b) - weight(a));
+  if (!known.length) out.push(el("p", "No strong feelings about anyone yet."));
+  else if (known.length < all.length) out.push(el("p", `Showing ${known.length} of ${all.length}: the others are still strangers.`, "hint"));
+  for (const [other, both] of known) {
     const box = el("div", undefined, "rel");
     const name = citizenName(other);
     box.append(el("h4", name));
@@ -759,8 +828,7 @@ function relationshipsView(c) {
     if (history.length) {
       const ul = el("ul", undefined, "recent");
       for (const h of history) {
-        const li = el("li", `t${h.tick} ${h.dimension} ${h.delta > 0 ? "+" : ""}${h.delta}: ${h.reason}`);
-        li.append(el("span", `evt-${h.event_id}`, "src"));
+        const li = el("li", `Day ${dayN(h.tick)}: ${h.dimension} ${h.delta > 0 ? "+" : ""}${h.delta}, ${h.reason}`);
         ul.append(li);
       }
       box.append(ul);
@@ -771,16 +839,14 @@ function relationshipsView(c) {
 }
 
 function memoryItem(m) {
-  const li = el("li", `t${m.created_tick}: ${m.content}`);
+  const li = el("li", `Day ${dayN(m.created_tick)}: ${m.content}`);
   if (m.provenance === "reported_statement") li.append(el("span", "what they said", "tag reported"));
   if (m.provenance === "inference") li.append(el("span", "belief", "tag inference"));
-  const sources = [...m.source_memory_ids, ...m.source_event_ids.map((id) => `evt-${id}`)];
-  if (sources.length) li.append(el("span", `${m.memory_id} ← ${sources.join(", ")}`, "src"));
   return li;
 }
 
 function memoryView(c) {
-  const out = [el("p", "Private to this citizen. Beliefs are their own conclusions and may be wrong.", "hint")];
+  const out = [el("p", "Only this villager knows these. Beliefs are their own conclusions and may be wrong.", "hint")];
   const section = (title, items) => {
     out.push(el("h3", title, "recent-title"));
     const ul = el("ul", undefined, "recent");
@@ -789,7 +855,7 @@ function memoryView(c) {
     out.push(ul);
   };
   section("Beliefs", c.memories.beliefs);
-  section("Recent (working memory)", c.memories.working);
+  section("On their mind now", c.memories.working);
   section("Long-term memories", c.memories.episodic);
   return out;
 }
@@ -797,6 +863,7 @@ function memoryView(c) {
 // ---------- experiments, saves and figures ----------
 
 function setStatus(text) { $("exp-status").textContent = text; }
+function saveStatus(text) { $("save-status").textContent = text; }
 
 async function refreshSaves() {
   try {
@@ -865,18 +932,18 @@ async function refreshMetrics(snap) {
   }
   const changes = el("ul");
   for (const ch of m.relationship_changes.slice(-6).reverse()) {
-    changes.append(el("li", `t${ch.tick} ${citizenName(ch.source)} → ${citizenName(ch.target)}: ${ch.dimension} ${ch.delta > 0 ? "+" : ""}${ch.delta} (evt-${ch.event_id})`));
+    changes.append(el("li", `t${ch.tick} ${citizenName(ch.source)} → ${citizenName(ch.target)}: ${ch.dimension} ${ch.delta > 0 ? "+" : ""}${ch.delta}`));
   }
   if (!m.relationship_changes.length) changes.append(el("li", "none yet"));
   $("metrics").replaceChildren(
-    block("Trade offers", offers, el("p", `${m.proposed} proposed, including counters`, "hint")),
-    block("Distribution", distribution),
+    block("Trade offers", offers, el("p", `${m.proposed} offers made, counteroffers included`, "hint")),
+    block("Who holds what", distribution, el("p", "Each colour is one villager. Hover to see names.", "hint")),
     block("By job", jobs),
-    block("Actual exchanges", exchanges, el("p", `${m.gifts.length} gift${m.gifts.length === 1 ? "" : "s"} given`, "hint")),
-    block("Stocks and hunger", stocks,
+    block("Completed trades", exchanges, el("p", `${m.gifts.length} gift${m.gifts.length === 1 ? "" : "s"} given`, "hint")),
+    block("Food and hunger per villager", stocks,
       el("p", `${m.pantry_meals} pantry meals served · ${snap.community.pantry} shared food · ${Object.values(m.hungry_days).reduce((a,b)=>a+b,0)} missed meals`, "hint"),
       el("p", `Combined food covers ${((m.totals.food+snap.community.pantry)/Math.max(1,snap.population*snap.community.meal_cost)).toFixed(1)} days at current daily rations if shared evenly.`, "hint"), el("p", `Totals: ${m.totals.food} food, ${m.totals.wood} wood, ${m.totals.tools} tools; forest ${m.woodlot_stock} wood`, "hint")),
-    block("Relationship changes", changes),
+    block("Latest changes in feelings", changes),
   );
 }
 
@@ -886,17 +953,40 @@ function select(id) {
   renderInspector();
 }
 
+const CRIME = new Set(["food_stolen", "food_missing_noticed", "accused", "admitted", "denied",
+  "ruling_announced", "complaint_unheard"]);
+const CLAN = new Set(["changed_sides", "invited", "invitation_declined", "help_requested",
+  "help_given", "help_refused"]);
+// Everyday comings and goings: kept out of the feed unless "Everything" is picked.
+const ROUTINE = new Set(["work_started", "work_completed", "move_started", "arrived", "daily_meal",
+  "rested", "rest_started", "consumed", "pantry_meal", "ration_drawn", "food_deposited", "reflected",
+  "regrowth", "new_day", "rejected", "contract_pending", "contract_active"]);
+
+// What a feed line is about, for its colour and the feed filter.
+function feedTopic(e) {
+  if (CRIME.has(e.type)) return "crime";
+  if (CLAN.has(e.type) || e.type.startsWith("clan_")) return "clan";
+  if (ENV.has(e.type)) return "env";
+  if (TRADE.has(e.type) || OFFER.has(e.type)) return "trade";
+  if (ROUTINE.has(e.type)) return "routine";
+  return "other";
+}
+
 function addToFeed(events, snap) {
   for (const e of events) {
-    if (HIDDEN_IN_FEED.has(e.type)) continue;
-    const kind = !e.success ? "failed" : ENV.has(e.type) ? "env" : TALK.has(e.type) ? "talk" : TRADE.has(e.type) ? "trade" : OFFER.has(e.type) ? "offer" : "";
-    const li = el("li", undefined, kind);
+    // Dilemma bookkeeping is the engine talking to itself; the outcome is its own event.
+    if (HIDDEN_IN_FEED.has(e.type) || e.type.startsWith("dilemma_")) continue;
+    const topic = feedTopic(e);
+    const kind = !e.success ? "failed" : TALK.has(e.type) ? "talk" : TRADE.has(e.type) ? "trade" : OFFER.has(e.type) ? "offer" : "";
+    const li = el("li", undefined, `${kind} topic-${topic}`.trim());
+    li.dataset.topic = topic;
     const day = Math.floor(e.tick / snap.ticks_per_day);
     const detail = e.type === "voted" ? ` ${e.data.limit} wood per day. ${e.summary}` : "";
-    li.append(el("time", `d${day} t${e.tick % snap.ticks_per_day}`), e.message+detail);
+    li.append(el("time", `Day ${day}`), e.message + detail);
+    if (e.hidden) li.append(el("span", "secret", "tag secret"));
     state.feed.unshift(li);
   }
-  state.feed.length = Math.min(state.feed.length, 80);
+  state.feed.length = Math.min(state.feed.length, 300);
   $("feed").replaceChildren(...state.feed);
 }
 
@@ -967,12 +1057,24 @@ $("reset").addEventListener("click", async () => {
   $("feed").replaceChildren();
   refresh();
 });
-$("exp-type").addEventListener("change", (event) => {
-  const drought = event.target.value === "drought";
-  $("exp-days").disabled = !["winter","drought","harvest","wood_shortage","storm"].includes(event.target.value);
+// Only the fields an event uses are shown: severity for a drought, a length for timed events.
+function syncEventForm() {
+  const type = $("exp-type").value;
+  const drought = type === "drought";
+  const timed = ["winter","drought","harvest","wood_shortage","storm"].includes(type);
+  $("exp-days").disabled = !timed;
+  $("exp-days-label").hidden = !timed;
   $("exp-severity").disabled = !drought;
+  $("exp-severity-label").hidden = !drought;
   if (!drought) $("exp-severity").value = "mild";
-});
+}
+$("exp-type").addEventListener("change", syncEventForm);
+syncEventForm();
+// The "Starts" choice is in days; the server wants an absolute tick (null = next tick).
+function startTick() {
+  const days = Number($("delay").value);
+  return days > 0 ? state.snap.tick + days * state.snap.ticks_per_day : null;
+}
 $("exp-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
@@ -983,10 +1085,11 @@ $("exp-form").addEventListener("submit", async (event) => {
         type: $("exp-type").value,
         severity: $("exp-severity").value,
         duration_days: Number($("exp-days").value),
-        start_tick: Number($("delay").value) > 1 ? state.snap.tick + Number($("delay").value) : null,
+        start_tick: startTick(),
       }),
     });
-    setStatus(`Scheduled from tick ${e.start_tick}: ${e.public_description}`);
+    const when = Math.floor(e.start_tick / state.snap.ticks_per_day);
+    setStatus(`${when <= state.snap.day ? "Starting now" : `Starts on day ${when}`}: ${e.public_description}`);
   } catch (err) { setStatus(`Not applied: ${err.message}`); }
   refresh();
 });
@@ -999,14 +1102,14 @@ $("save").addEventListener("click", async () => {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: $("save-name").value.trim() }),
     });
-    setStatus(`Saved as “${r.name}”.`);
+    saveStatus(`Saved as “${r.name}”.`);
     await refreshSaves();
     $("save-list").value = r.name;
-  } catch (err) { setStatus(`Not saved: ${err.message}`); }
+  } catch (err) { saveStatus(`Not saved: ${err.message}`); }
 });
 $("load").addEventListener("click", async () => {
   const name = $("save-list").value;
-  if (!name) { setStatus("Nothing to load yet: save first."); return; }
+  if (!name) { saveStatus("Nothing to load yet: save first."); return; }
   try {
     await api("/api/load", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -1014,9 +1117,9 @@ $("load").addEventListener("click", async () => {
     });
     state.lastEventId = 0; state.feed = []; state.snap = null; state.metricsTick = -1;
     $("feed").replaceChildren();
-    setStatus(`Loaded “${name}”. The simulation is paused.`);
+    saveStatus(`Loaded “${name}”. The simulation is paused.`);
     refresh();
-  } catch (err) { setStatus(`Not loaded: ${err.message}`); }
+  } catch (err) { saveStatus(`Not loaded: ${err.message}`); }
 });
 
 canvas.addEventListener("click", (event) => {

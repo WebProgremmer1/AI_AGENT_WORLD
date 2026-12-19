@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Village observer • Field Atlas</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/dashboard.css">
 </head>
 <body>
   <main class="layout">
@@ -12,47 +13,169 @@
       <header class="clock">
         <div class="time">
           <h1 id="day">Day 0</h1>
-          <p id="time-of-day">Dawn, tick 0 of 40</p>
+          <p id="time-of-day">Morning</p>
         </div>
-        <p class="facts"><span id="population">3 citizens</span>, <span id="event">no active event</span>, <span id="woodlot">forest: 30 wood</span></p>
         <div class="controls" role="group" aria-label="Simulation controls">
           <button id="play" type="button">Play</button>
-          <button id="step" type="button">Step one tick</button>
+          <button id="step" type="button" title="Advance the village by one moment">Step</button>
           <label class="speed">Speed
             <select id="speed">
-              <option value="1">1 tick/s</option>
-              <option value="2">2 ticks/s</option>
-              <option value="4" selected>4 ticks/s</option>
-              <option value="8">8 ticks/s</option>
-              <option value="16">16 ticks/s</option>
+              <option value="1">Slow</option>
+              <option value="2">Calm</option>
+              <option value="4" selected>Normal</option>
+              <option value="8">Fast</option>
+              <option value="16">Fastest</option>
             </select>
           </label>
           <button id="reset" type="button" class="quiet">Start over</button>
         </div>
+        <p class="facts"><span id="population">0 villagers</span> · <span id="event">calm weather</span> · <span id="woodlot">forest: 30 wood</span></p>
+        <p id="village-life" class="life"></p>
       </header>
+
       <div class="map-frame"><canvas id="world" aria-label="Interactive three-dimensional village"></canvas><div class="camera-bar" aria-label="Camera controls"><button type="button" data-camera="left" aria-label="Rotate left">Rotate left</button><button type="button" data-camera="right" aria-label="Rotate right">Rotate right</button><button type="button" data-camera="out" aria-label="−">−</button><button type="button" data-camera="in" aria-label="+">+</button><button type="button" data-camera="follow" aria-label="Follow">Follow</button><button type="button" data-camera="reset" aria-label="Overview">Overview</button></div>
         <p id="clan-speech" class="clan-speech" hidden></p>
         <canvas id="map" width="672" height="480" aria-label="Top-down village map. Click a citizen to inspect them."></canvas>
       </div>
-      <section id="first-contact" hidden aria-labelledby="first-contact-title">
+      <div id="marker-choice" role="group" aria-label="Choose a resident" hidden></div>
+      <p id="error" class="error" role="alert" hidden></p>
+
+      <section id="first-contact" class="strip" hidden aria-labelledby="first-contact-title">
         <h2 id="first-contact-title">Two Villages · First Contact</h2>
         <p id="pass-status" role="status"></p>
-        <div id="settlement-stocks" class="metrics-grid"></div>
+        <div id="settlement-stocks" class="settlements"></div>
         <details>
           <summary>First-contact chronicle</summary>
           <ol id="contact-chronicle" class="feed"></ol>
         </details>
       </section>
-      <div id="marker-choice" role="group" aria-label="Choose a resident" hidden></div>
-      <p id="village-life" class="life"></p>
-      <p id="error" class="error" role="alert" hidden></p>
-      <section class="experiments" aria-labelledby="exp-title">
-        <h2 id="exp-title">Experiments</h2>
-        <p class="exp-note">Choose an event and its timing. Citizens decide how to respond. Arrivals and discoveries are permanent.</p>
-        <div class="exp-row">
-          <span>Severe drought presets</span>
-          <button type="button" id="early" class="quiet">Start next tick</button>
-          <button type="button" id="established" class="quiet">After five days</button>
+
+      <nav class="panel-tabs" role="tablist" aria-label="Dashboard">
+        <button type="button" role="tab" id="tab-clans" aria-controls="panel-clans" data-panel="clans">Clans</button>
+        <button type="button" role="tab" id="tab-people" aria-controls="panel-people" data-panel="people">Villagers</button>
+        <button type="button" role="tab" id="tab-events" aria-controls="panel-events" data-panel="events">Make something happen</button>
+        <button type="button" role="tab" id="tab-saves" aria-controls="panel-saves" data-panel="saves">Saves</button>
+        <button type="button" role="tab" id="tab-numbers" aria-controls="panel-numbers" data-panel="numbers">Numbers</button>
+      </nav>
+
+      <!-- Clans: who sides with whom, who switched, who steals -->
+      <section id="panel-clans" class="panel" role="tabpanel" aria-labelledby="tab-clans">
+        <p class="lead">A clan shares one food store, and its leader judges anyone caught stealing. Villagers can be tempted to steal, or be invited to switch clans.</p>
+        <p id="drama" class="drama" aria-live="polite" hidden></p>
+        <div class="sift" role="group" aria-label="Highlight villagers">
+          <span class="sift-label">Highlight</span>
+          <button type="button" data-sift="all" aria-pressed="true">Everyone</button>
+          <button type="button" data-sift="thief" aria-pressed="false">Stole food</button>
+          <button type="button" data-sift="corruptible" aria-pressed="false">Could be corrupted</button>
+          <button type="button" data-sift="switched" aria-pressed="false">Switched clans</button>
+          <button type="button" data-sift="wavering" aria-pressed="false">Might switch</button>
+        </div>
+        <div id="clan-board" class="clan-board"></div>
+        <div class="clan-columns">
+          <section aria-labelledby="moves-title">
+            <h3 id="moves-title">Clan switches</h3>
+            <p class="hint">Who left one clan for another, newest first.</p>
+            <ol id="clan-moves" class="moves"></ol>
+          </section>
+          <section aria-labelledby="crimes-title">
+            <h3 id="crimes-title">Crime watch</h3>
+            <p class="hint">Every theft, even ones nobody has found out about yet.</p>
+            <ol id="clan-crimes" class="crimes"></ol>
+          </section>
+        </div>
+        <section class="tempt" aria-labelledby="tempt-title">
+          <h3 id="tempt-title">Who could be corrupted?</h3>
+          <p class="hint">Worked out from each villager’s character. Low honesty, greed and daring make a hungry villager more likely to steal. Low loyalty makes them more likely to switch clans when invited.</p>
+          <div id="clan-temptation" class="temptation"></div>
+        </section>
+
+        <details id="rivalry" class="rivalry">
+          <summary><span>Rivalry between sides</span> <span id="rivalry-summary" class="summary-note"></span></summary>
+          <p class="hint">A separate contest: sides argue over a resource site, spread rumors, and can go to war or make peace. Pick a side to make its moves.</p>
+          <div class="exp-row">
+            <label>Speak for <select id="clan-side"><option>Riverside</option><option>Hill</option><option>Meadow</option></select></label>
+            <label id="clan-citizen-label">Acting villager <select id="clan-citizen"></select></label>
+          </div>
+          <p id="clan-status" class="rivalry-status"></p>
+          <div id="clan-orders" class="orders">
+            <button data-clan-order="start" title="Split the villagers into sides that both want the forest">Form sides</button>
+            <button data-clan-order="demand" title="Ask the other side for access to the site">Demand access</button>
+            <button data-clan-order="reject" title="Turn down the other side’s demand">Reject their demand</button>
+            <button data-clan-order="declare" title="Go to war over the site">Declare war</button>
+            <button data-clan-order="contest" title="Try to take the site by force">Fight for the site</button>
+            <button data-clan-order="peace" title="Offer to end the conflict on the terms below">Offer peace</button>
+            <button data-clan-order="ceasefire" title="Offer a pause in the fighting">Offer ceasefire</button>
+            <button data-clan-order="accept" title="Accept the other side’s offer">Accept their offer</button>
+            <button data-clan-order="counteroffer" title="Answer their offer with your own peace terms">Counteroffer</button>
+            <button data-clan-order="reject_offer" title="Turn down their offer">Reject their offer</button>
+            <button data-clan-order="pact" title="Propose or accept a defense pact with Meadow">Defense pact</button>
+            <button data-clan-order="honor" title="Meadow keeps its promise and joins the war">Honor the pact</button>
+            <button data-clan-order="refuse" title="Meadow breaks its promise">Break the pact</button>
+            <button data-clan-order="mediate" title="Meadow helps both sides make peace">Mediate peace</button>
+            <button data-clan-order="nonaggression" title="Promise not to attack for a while">No-attack promise</button>
+            <button data-clan-order="site" title="Start a quarrel over the resource site chosen below">Dispute a site</button>
+            <button data-clan-order="leadership" title="The acting villager challenges the side’s leader">Challenge the leader</button>
+            <button data-clan-order="governance" title="Change who decides on war">Change who decides</button>
+            <button data-clan-order="vote" data-approve="true" title="The acting villager votes for war">Vote for war</button>
+            <button data-clan-order="vote" data-approve="false" title="The acting villager votes against war">Vote against war</button>
+            <button data-clan-order="guard" title="The acting villager guards the site">Guard the site</button>
+            <button data-clan-order="escort" title="The acting villager escorts supplies">Escort supplies</button>
+            <button data-clan-order="stand_down" title="The acting villager refuses war duty">Refuse duty</button>
+            <button data-clan-order="contribute" title="The acting villager gives a supply to the war effort">Give supplies</button>
+            <button data-clan-order="supply" title="Meadow sends aid to a side">Send aid</button>
+            <button data-clan-order="repair" title="The acting villager helps someone injured">Help the injured</button>
+            <button data-clan-order="leave" title="The acting villager leaves the side">Leave the side</button>
+          </div>
+          <div id="clan-options" class="exp-row" hidden>
+            <label data-for="site">Site <select id="clan-site"></select></label>
+            <label data-for="governance">Who decides <select id="clan-governance">
+              <option value="leader">The leader</option><option value="vote">Everyone votes</option>
+              <option value="council">A council</option>
+            </select></label>
+            <label data-for="peace counteroffer">Peace terms <select id="clan-term">
+              <option>shared access</option><option>compensation</option>
+              <option>restore trade</option>
+            </select></label>
+            <label data-for="contribute supply">Supply <select id="clan-resource">
+              <option>food</option><option>wood</option><option>stone</option>
+            </select></label>
+          </div>
+          <div class="rumors" id="clan-rumors">
+            <h4>Rumors</h4>
+            <div class="exp-row">
+              <label>Rumor <select id="clan-claim" aria-label="Claim to inspect"></select></label>
+              <button data-clan-order="investigate" title="Check this rumor against the evidence">Investigate</button>
+              <button data-clan-order="challenge" title="The acting villager disputes the rumor">Dispute it</button>
+              <button data-clan-order="apologize" title="The acting villager takes back their accusation">Take it back</button>
+            </div>
+          </div>
+          <div id="clan-detail" class="clan-detail"></div>
+          <details id="clan-perspective">
+            <summary>What does the selected villager believe?</summary>
+            <p class="hint">Only that villager’s own observations and what they were told.</p>
+            <button id="clan-perspective-open" type="button">Read their account</button>
+            <div id="clan-perspective-report" aria-live="polite"></div>
+          </details>
+        </details>
+      </section>
+
+      <!-- Villagers: everyone and what they are doing now -->
+      <section id="panel-people" class="panel" role="tabpanel" aria-labelledby="tab-people" hidden>
+        <p class="lead">Everyone in the village and what they are doing. Select a name to see them on the right.</p>
+        <ul id="citizens" class="citizens"></ul>
+      </section>
+
+      <!-- Experiments: change the world -->
+      <section id="panel-events" class="panel experiments" role="tabpanel" aria-labelledby="tab-events" hidden>
+        <p class="lead">Change the conditions and watch how villagers react. You never tell anyone what to do. Arrivals and discoveries stay for good.</p>
+        <div class="presets" role="group" aria-label="Quick events">
+          <span class="sift-label">Quick picks</span>
+          <button type="button" data-preset="hard_times" class="primary" title="Two severe droughts and a winter at once, starting now">Hard times</button>
+          <button type="button" data-preset="drought">Severe drought</button>
+          <button type="button" data-preset="storm">Storm</button>
+          <button type="button" data-preset="winter">Winter</button>
+          <button type="button" data-preset="harvest">Big harvest</button>
+          <button type="button" data-preset="wealthy_trader">Merchant arrives</button>
         </div>
         <form id="exp-form" class="exp-row">
           <label>Event
@@ -61,135 +184,97 @@
               <option value="harvest">Abundant harvest (+50%)</option>
               <option value="winter">Winter</option>
               <option value="storm">Storm damage</option>
+              <option value="wood_shortage">Wood shortage (forest halved)</option>
               <option value="discovery">Open a stone quarry</option>
               <option value="technology">Discover improved tools</option>
-              <option value="new_citizen">New farmer</option>
+              <option value="new_citizen">New farmer arrives</option>
               <option value="wealthy_trader">Wealthy merchant</option>
               <option value="risky_trader">High-risk merchant</option>
-              <option value="wood_shortage">Wood shortage (forest halved)</option>
             </select>
           </label>
-          <label id="exp-severity-label">Severity
+          <label id="exp-severity-label">How bad
             <select id="exp-severity">
               <option value="mild">Mild: farm yields −50%</option>
               <option value="severe">Severe: farm yields −70%</option>
             </select>
           </label>
-          <label>Days <input id="exp-days" type="number" min="1" max="10" value="2" required></label>
-          <label>Start after ticks <input id="delay" type="number" min="1" max="4000" value="1" required></label>
-          <button type="submit">Apply event</button>
+          <label id="exp-days-label">Lasts (days) <input id="exp-days" type="number" min="1" max="10" value="2" required></label>
+          <label>Starts
+            <select id="delay">
+              <option value="0">Right away</option>
+              <option value="1">Tomorrow</option>
+              <option value="2">In 2 days</option>
+              <option value="5">In 5 days</option>
+            </select>
+          </label>
+          <button type="submit" class="primary">Apply event</button>
         </form>
+        <p id="exp-status" class="exp-status" role="status"></p>
+        <h3>Happening now</h3>
         <ul id="active-events" class="active-events" aria-live="polite"></ul>
+        <p id="no-events" class="hint">Nothing unusual. The weather is calm.</p>
+      </section>
+
+      <!-- Saves: keep and compare -->
+      <section id="panel-saves" class="panel" role="tabpanel" aria-labelledby="tab-saves" hidden>
+        <p class="lead">Save the village to come back to this moment later, or test a “what if”.</p>
         <div class="exp-row saves">
-          <label>Save as <input id="save-name" value="experiment-1" pattern="[A-Za-z0-9_\-]{1,40}" title="Letters, digits, dashes or underscores"></label>
-          <button id="save" type="button">Save</button>
-          <label>Saved <select id="save-list"><option value="">(none yet)</option></select></label>
+          <label>Name <input id="save-name" value="experiment-1" pattern="[A-Za-z0-9_\-]{1,40}" title="Letters, digits, dashes or underscores"></label>
+          <button id="save" type="button" class="primary">Save</button>
+          <label>Saved villages <select id="save-list"><option value="">(none yet)</option></select></label>
           <button id="load" type="button">Load</button>
         </div>
-        <p id="exp-status" class="exp-status" role="status"></p>
-        <form id="fork" class="exp-row saves">
-          <label>Branch prefix <input id="prefix" value="trial" maxlength="32" required pattern="[A-Za-z0-9_\-]+"></label>
-          <label>Run days <input id="run-days" type="number" value="3" min="1" max="12" required></label>
-          <button id="compare">Compare from save</button>
+        <p id="save-status" class="exp-status" role="status"></p>
+        <h3>What if?</h3>
+        <p class="hint">Runs the chosen save twice for a few days: once as it is, once with the event set up under “Make something happen”. Then shows what changed. Both runs become new saves.</p>
+        <form id="fork" class="exp-row">
+          <label>Name the runs <input id="prefix" value="trial" maxlength="32" required pattern="[A-Za-z0-9_\-]+"></label>
+          <label>Days to run <input id="run-days" type="number" value="3" min="1" max="12" required></label>
+          <button id="compare">Run the comparison</button>
         </form>
-        <p class="hint">Run the selected save twice in scripted mode. Only the second run adds the event selected above. Both results become new saves.</p>
         <div id="comparison" class="metrics-grid" role="status"></div>
       </section>
-      <section class="metrics" aria-label="Relationships and agreements">
-        <div class="exp-row"><h2>Trust network</h2>
-          <label>View from <select id="focus"></select></label>
-        </div>
-        <p class="hint">Arrows point toward the person being rated. Green shows trust, dashed red shows distrust. Select a name to change the view.</p>
-        <div id="trust"></div>
-        <h2>Agreements</h2>
-        <p class="hint">Accepted promises are due by the end of the named tick. Scripted lending is enabled in the larger villages.</p>
-        <div id="agreements" class="metrics-grid"></div>
-      </section>
-      <section class="metrics" aria-labelledby="metrics-title">
-        <h2 id="metrics-title">Village figures</h2>
-        <p class="exp-note">Figures come from the event log. Each job groups current workers and their full hunger histories.</p>
-        <div id="metrics" class="metrics-grid"></div>
-        <h2>Village chronicle</h2>
-        <ol id="chronicle" class="feed"></ol>
+
+      <!-- Numbers: figures, trust and promises -->
+      <section id="panel-numbers" class="panel" role="tabpanel" aria-labelledby="tab-numbers" hidden>
+        <details open>
+          <summary>Food, wood and hunger</summary>
+          <p class="hint">Who holds what, and how often people went hungry.</p>
+          <div id="metrics" class="metrics-grid"></div>
+        </details>
+        <details>
+          <summary>Trust between villagers</summary>
+          <div class="exp-row"><label>Seen from <select id="focus"></select></label></div>
+          <p class="hint">Green lines mean trust, dashed red lines mean distrust. Arrows point at the person being judged. Click a name to look from their side.</p>
+          <div id="trust"></div>
+        </details>
+        <details>
+          <summary>Promises and deals</summary>
+          <p class="hint">Deals villagers agreed to, and whether they kept them by the due time.</p>
+          <div id="agreements"></div>
+        </details>
+        <details>
+          <summary>Village story</summary>
+          <ol id="chronicle" class="feed"></ol>
+        </details>
       </section>
     </section>
 
     <aside class="side">
-      <section aria-labelledby="citizens-title">
-        <h2 id="citizens-title">Citizens</h2>
-        <ul id="citizens" class="citizens"></ul>
-      </section>
       <section aria-labelledby="inspector-title" class="inspector">
-        <h2 id="inspector-title">Inspector</h2>
-        <div id="inspector"><p class="hint">Click a citizen on the map or in the list to see what they have, need and want.</p></div>
-      </section>
-      <section aria-labelledby="clans-title">
-        <h2 id="clans-title">Clan politics</h2>
-        <div class="exp-row">
-          <label>Represent <select id="clan-side"><option>Riverside</option><option>Hill</option><option>Meadow</option></select></label>
-          <button data-clan-order="start">Form clans</button>
-          <button data-clan-order="demand">Demand access</button>
-          <button data-clan-order="reject">Reject demand</button>
-          <button data-clan-order="declare">Declare war</button>
-          <button data-clan-order="contest">Contest site</button>
-          <button data-clan-order="peace">Offer peace</button>
-          <button data-clan-order="ceasefire">Offer ceasefire</button>
-          <button data-clan-order="accept">Accept offer</button>
-          <button data-clan-order="pact">Propose or accept pact</button>
-          <button data-clan-order="honor">Honor pact</button>
-          <button data-clan-order="refuse">Refuse pact</button>
-          <button data-clan-order="mediate">Mediate peace</button>
-        </div>
-        <p id="clan-status" class="hint"></p>
-        <label>Claim <select id="clan-claim" aria-label="Claim to inspect"></select></label>
-        <button data-clan-order="investigate">Investigate</button>
-        <details id="clan-options" hidden>
-          <summary>Governance, duties and treaty terms</summary>
-          <div class="exp-row">
-            <label>Citizen <select id="clan-citizen"></select></label>
-            <label>Resource site <select id="clan-site"></select></label>
-            <label>Decision rule <select id="clan-governance">
-              <option value="leader">Leader</option><option value="vote">Member vote</option>
-              <option value="council">Council</option>
-            </select></label>
-            <label>Peace terms <select id="clan-term">
-              <option>shared access</option><option>compensation</option>
-              <option>restore trade</option>
-            </select></label>
-            <label>Supply <select id="clan-resource">
-              <option>food</option><option>wood</option><option>stone</option>
-            </select></label>
-          </div>
-          <div class="exp-row">
-            <button data-clan-order="site">Dispute resource site</button>
-            <button data-clan-order="leadership">Challenge leadership</button>
-            <button data-clan-order="governance">Set decision rule</button>
-            <button data-clan-order="vote" data-approve="true">Vote for war</button>
-            <button data-clan-order="vote" data-approve="false">Vote against war</button>
-            <button data-clan-order="counteroffer">Counteroffer peace</button>
-            <button data-clan-order="reject_offer">Reject offer</button>
-            <button data-clan-order="nonaggression">Propose or accept nonaggression</button>
-            <button data-clan-order="challenge">Challenge claim</button>
-            <button data-clan-order="apologize">Withdraw accusation</button>
-            <button data-clan-order="guard">Guard site</button>
-            <button data-clan-order="escort">Escort supplies</button>
-            <button data-clan-order="stand_down">Refuse duty</button>
-            <button data-clan-order="contribute">Contribute supply</button>
-            <button data-clan-order="supply">Send neutral aid</button>
-            <button data-clan-order="repair">Help injured citizen</button>
-            <button data-clan-order="leave">Leave clan</button>
-          </div>
-        </details>
-        <div id="clan-detail"></div>
-        <details id="clan-perspective">
-          <summary>Investigate from a citizen’s perspective</summary>
-          <p class="hint">Read only the selected citizen’s firsthand observations and accounts.</p>
-          <button id="clan-perspective-open" type="button">Read selected citizen’s account</button>
-          <div id="clan-perspective-report" aria-live="polite"></div>
-        </details>
+        <h2 id="inspector-title">Villager</h2>
+        <div id="inspector"><p class="hint">Click someone on the map or on the Clans board to see what they have, need and want.</p></div>
       </section>
       <section aria-labelledby="feed-title" class="feed-wrap">
-        <h2 id="feed-title">Activity</h2>
+        <h2 id="feed-title">What’s happening</h2>
+        <div class="feed-filter" role="group" aria-label="Show in the feed">
+          <button type="button" data-feed="all" aria-pressed="true">Highlights</button>
+          <button type="button" data-feed="crime" aria-pressed="false">Crime</button>
+          <button type="button" data-feed="clan" aria-pressed="false">Clans</button>
+          <button type="button" data-feed="trade" aria-pressed="false">Trade</button>
+          <button type="button" data-feed="env" aria-pressed="false">Weather</button>
+          <button type="button" data-feed="everything" aria-pressed="false">Everything</button>
+        </div>
         <ol id="feed" class="feed" aria-live="polite"></ol>
       </section>
     </aside>
@@ -199,5 +284,6 @@
   <script src="/static/village3d.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/experiments.js"></script>
+  <script src="/static/dashboard.js"></script>
 </body>
 </html>

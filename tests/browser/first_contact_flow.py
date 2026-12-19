@@ -30,7 +30,7 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     page.goto(origin)
     expect(page.locator("#map")).to_be_visible()
     expect(page.locator("#world")).to_be_hidden()
-    expect(page.locator("#pass-status")).to_contain_text("closed until tick 120")
+    expect(page.locator("#pass-status")).to_contain_text("closed until day 3")
     expect(page.locator("#settlement-stocks")).to_contain_text("Riverside")
     expect(page.locator("#settlement-stocks")).to_contain_text("Hill")
 
@@ -42,8 +42,8 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
         return result.json()["events"]
 
     step(120)
-    expect(page.locator("#pass-status")).to_contain_text("opened at tick 120")
-    expect(page.locator("#pass-status")).to_contain_text("No cross-village encounter yet.")
+    expect(page.locator("#pass-status")).to_contain_text("opened on day 3")
+    expect(page.locator("#pass-status")).to_contain_text("The two villages have not met yet.")
     events = step(360)
     encounter = next(e for e in events if e["type"] == "first_contact")
     snapshot = page.request.get("/api/snapshot").json()
@@ -56,14 +56,15 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
         e["type"] == "trade_accepted" and groups[e["actor"]] != groups[e["target"]] for e in events
     )
     expect(page.locator("#pass-status")).to_contain_text(
-        f"First contact at tick {encounter['tick']}"
+        f"They first met on day {encounter['tick'] // 40}"
     )
-    expect(page.locator("#pass-status")).to_contain_text("At peace")
+    expect(page.locator("#pass-status")).to_contain_text("They are at peace")
     page.get_by_text("First-contact chronicle", exact=True).click()
     expect(page.locator("#contact-chronicle")).to_contain_text("First contact:")
     expect(page.locator("#contact-chronicle")).to_contain_text("Trade done:")
 
     actor = next(c["name"] for c in snapshot["citizens"] if c["id"] == encounter["actor"])
+    page.locator("#tab-people").click()
     page.locator("#citizens button", has_text=actor).click()
     expect(page.locator("#inspector")).to_contain_text("Visitors met")
     assert not errors, errors

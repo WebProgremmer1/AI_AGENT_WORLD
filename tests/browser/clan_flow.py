@@ -66,15 +66,18 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
         expect(page.locator("#clan-status")).to_be_visible()
         page.wait_for_function("(tick) => state.snap.tick === tick", arg=tick)
 
+    page.locator("#rivalry summary").click()  # the rivalry panel starts folded
     politics = command("start")
     leaders = politics["leaders"]
+    page.locator("#tab-events").click()
     page.select_option("#exp-type", "storm")
     with page.expect_response(lambda r: r.url.endswith("/api/environment")) as response:
         page.get_by_role("button", name="Apply event").click()
     assert response.value.ok
+    page.locator("#tab-clans").click()
     step(80)
     expect(page.locator("#clan-claim")).to_be_enabled()
-    expect(page.locator("#clan-detail")).to_contain_text("Observer record · storm · 4 food lost")
+    expect(page.locator("#clan-detail")).to_contain_text("a storm, 4 food lost.")
     expect(page.locator("#clan-speech")).to_be_visible()
     command("investigate")
     expect(page.locator("#clan-detail")).to_contain_text("inconclusive")
@@ -86,13 +89,14 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
         for c in page.request.get("/api/snapshot").json()["citizens"]
         if c["id"] == leaders["Hill"]
     )
+    page.locator("#tab-people").click()
     page.locator("#citizens button", has_text=witness_name).click()
+    page.locator("#tab-clans").click()
     page.locator("#clan-perspective summary").click()
     page.locator("#clan-perspective-open").click()
-    expect(page.locator("#clan-perspective-report")).to_contain_text("Witnessed storm")
-    expect(page.locator("#clan-perspective-report")).not_to_contain_text("Observer record")
+    expect(page.locator("#clan-perspective-report")).to_contain_text("Saw storm damage")
+    expect(page.locator("#clan-perspective-report")).not_to_contain_text("What really happened")
 
-    page.locator("#clan-options summary").click()
     page.select_option("#clan-governance", "vote")
     assert command("governance")["dispute"]["governance"] == {"Riverside": "vote"}
     command("demand")
@@ -110,7 +114,7 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     page.select_option("#clan-side", "Riverside")
     command("reject")
     command("declare")
-    expect(page.locator("#clan-status")).to_contain_text("At war")
+    expect(page.locator("#clan-status")).to_contain_text("at war")
     page.select_option("#clan-side", "Hill")
     page.select_option("#clan-citizen", leaders["Hill"])
     command("guard")
@@ -120,16 +124,17 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     command("ceasefire")
     page.select_option("#clan-side", "Riverside")
     command("accept")
-    expect(page.locator("#clan-detail")).to_contain_text("Ceasefire through tick")
+    expect(page.locator("#clan-detail")).to_contain_text("Ceasefire until day")
     expect(page.locator('[data-clan-order="contest"]')).to_be_disabled()
     page.select_option("#clan-term", "compensation")
     command("peace")
     page.select_option("#clan-side", "Hill")
     command("accept")
-    expect(page.locator("#clan-status")).to_contain_text("At peace")
+    expect(page.locator("#clan-status")).not_to_contain_text("at war")
     expect(page.locator("#clan-detail")).to_contain_text(
-        re.compile("compensation · (fulfilled|pending)")
+        re.compile(r"compensation \((fulfilled|pending)\)")
     )
+    page.locator("#tab-saves").click()
     page.fill("#save-name", "clan-browser")
     with page.expect_response(lambda r: r.url.endswith("/api/save")) as response:
         page.get_by_role("button", name="Save", exact=True).click()
@@ -138,6 +143,7 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     with page.expect_response(lambda r: r.url.endswith("/api/load")) as response:
         page.get_by_role("button", name="Load", exact=True).click()
     assert response.value.ok
+    page.locator("#tab-clans").click()
     expect(page.locator("#clan-detail")).to_contain_text("compensation")
     assert not errors, errors
     browser.close()
