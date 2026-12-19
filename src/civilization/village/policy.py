@@ -21,8 +21,10 @@ from civilization.village.actions import (
     Wait,
     Work,
 )
+from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.model import WORKPLACE, Items
 from civilization.village.observation import Observation, PublicCitizen
+from civilization.village.reflection import mock_reflect
 
 
 class Policy(Protocol):
@@ -33,6 +35,9 @@ class RoutinePolicy:
     def __init__(self) -> None:
         self.forest_empty_on_day: int | None = None  # remembered so it doesn't walk back and forth
         self.proposed_on_day: dict[str, int] = {}  # partner -> day of my last offer to them
+
+    def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
+        return mock_reflect(ctx)
 
     def decide(self, obs: Observation) -> Decision:
         me, rules = obs.me, obs.rules

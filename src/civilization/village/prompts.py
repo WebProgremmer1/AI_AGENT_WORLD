@@ -5,6 +5,7 @@ Everything that changes goes into the turn prompt, built only from that citizen'
 observation: no other citizen's inventory, goals or private messages.
 """
 
+from civilization.village.memory import ReflectionContext
 from civilization.village.model import Items
 from civilization.village.observation import Observation
 
@@ -123,10 +124,48 @@ def turn_prompt(obs: Observation) -> str:
             to = "you" if m.recipient == me.id else m.recipient
             mark = " [new]" if m.id in new_ids else ""
             lines.append(f'- tick {m.sent_tick}, {who} to {to}: "{m.text}"{mark}')
-    if obs.recent_results:
+    if obs.recall is not None:
+        lines += _recall(obs)
+    elif obs.recent_results:
         lines += ["", "What happened recently:"]
         for e in obs.recent_results:
             mark = "" if e.success else " (FAILED)"
             lines.append(f"- tick {e.tick}: {e.message}{mark}")
     lines += ["", "Choose your next action by calling one tool."]
+    return "\n".join(lines)
+
+
+def _recall(obs: Observation) -> list[str]:
+    recall = obs.recall
+    assert recall is not None
+    lines: list[str] = []
+    if recall.working:
+        lines += ["", "What happened recently (your own memories):"]
+        lines += [f"- tick {m.created_tick}: {m.content}" for m in recall.working]
+    if recall.episodic:
+        lines += ["", "What you remember from before (your own memories):"]
+        lines += [f"- tick {m.created_tick}: {m.content}" for m in recall.episodic]
+    if recall.beliefs:
+        lines += ["", "What you believe (your own conclusions; they may be wrong):"]
+        lines += [f"- {m.content}" for m in recall.beliefs]
+    return lines
+
+
+def reflection_system(ctx: ReflectionContext) -> str:
+    return (
+        f"You are {ctx.name}, a citizen of a small village. {ctx.personality}\n"
+        "It is the end of the day. Look back at your memories and note what you have "
+        "learned: about people, trade, work or conditions. Write at most 3 short beliefs "
+        "by calling record_beliefs, and cite the memory IDs each belief is based on. "
+        "Beliefs are your own conclusions and may be wrong; what others told you is only "
+        "what they said."
+    )
+
+
+def reflection_prompt(ctx: ReflectionContext) -> str:
+    lines = [f"Day {ctx.day}. Your memories from today:"]
+    lines += [f"- {m.memory_id} (tick {m.created_tick}): {m.content}" for m in ctx.memories]
+    if not ctx.memories:
+        lines.append("- (nothing notable)")
+    lines += ["", "Call record_beliefs with what you have learned (an empty list is fine)."]
     return "\n".join(lines)

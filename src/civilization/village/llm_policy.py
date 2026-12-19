@@ -22,9 +22,20 @@ from civilization.llm.types import (
     UserMessage,
 )
 from civilization.village.actions import Decision, Wait
+from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.observation import Observation
-from civilization.village.prompts import system_prompt, turn_prompt
-from civilization.village.tools import ACTION_TOOL_NAMES, ACTION_TOOLS, parse_decision
+from civilization.village.prompts import (
+    reflection_prompt,
+    reflection_system,
+    system_prompt,
+    turn_prompt,
+)
+from civilization.village.tools import (
+    ACTION_TOOL_NAMES,
+    ACTION_TOOLS,
+    BELIEF_TOOL,
+    parse_decision,
+)
 
 NO_TOOL_NUDGE = "Please act now by calling exactly one of the tools."
 MAX_ATTEMPTS = 2  # the first answer plus one correction
@@ -100,6 +111,34 @@ class VillageLLMPolicy:
             trace.outcome = f"{decision.action.type}: {decision.summary}"
             return decision
         return self._fallback(trace, "no valid action after a correction")
+
+    def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
+        """One end-of-day call that proposes up to 3 beliefs citing memory IDs.
+
+        The memory book validates the citations; anything unusable here yields no beliefs.
+        """
+        if self.budget is not None and not self.budget.try_acquire():
+            return []
+        try:
+            response = self.client.complete(
+                reflection_system(ctx),
+                [UserMessage(content=reflection_prompt(ctx))],
+                [BELIEF_TOOL],
+                self.max_tokens,
+            )
+        except LLMError as err:
+            if err.fatal:
+                raise
+            return []
+        if self.budget is not None:
+            self.budget.record(response.usage)
+        call = next((c for c in response.tool_calls if c.name == BELIEF_TOOL.name), None)
+        if call is None:
+            return []
+        try:
+            return [BeliefDraft.model_validate(b) for b in call.arguments.get("beliefs", [])][:3]
+        except (ValidationError, TypeError, AttributeError):
+            return []
 
     @staticmethod
     def _fallback(trace: DecisionTrace, reason: str) -> Decision:

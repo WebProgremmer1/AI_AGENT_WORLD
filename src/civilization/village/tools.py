@@ -124,3 +124,34 @@ def parse_decision(call: ToolCall) -> Decision:
     summary = str(args.pop("decision_summary", "") or "").strip()[:300]
     action = _ACTION.validate_python({"type": call.name, **args})
     return Decision(action=action, current_goal=goal or None, summary=summary)
+
+
+BELIEF_TOOL = ToolSpec(
+    name="record_beliefs",
+    description="Record up to 3 short beliefs you have formed from today's memories. "
+    "Each must cite the memory IDs it is based on. Beliefs are your own conclusions.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "beliefs": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "content": _string("The belief, in one short sentence."),
+                        "source_memory_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "IDs like mem-12 of the memories it is based on.",
+                        },
+                    },
+                    "required": ["content", "source_memory_ids"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["beliefs"],
+        "additionalProperties": False,
+    },
+)

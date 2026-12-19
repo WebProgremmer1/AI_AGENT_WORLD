@@ -34,6 +34,7 @@ from civilization.village.actions import (
     Work,
 )
 from civilization.village.events import Event
+from civilization.village.memory import BeliefDraft, MemoryBook, ReflectionContext
 from civilization.village.model import WORKPLACE, Citizen, Items, Message, TradeOffer, Village
 from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
@@ -49,7 +50,6 @@ from civilization.village.world_events import (
 )
 
 NEARBY_TILES = 3
-FEED_MEMORY = 5000  # events kept in memory (persistence arrives in Milestone 3)
 CONVERSATION_LENGTH = 10
 
 
@@ -67,6 +67,8 @@ class VillageEngine:
         self._walls = village.walls()
         self._pending: dict[str, tuple[Future[Decision], int]] = {}
         self.relationships = RelationshipBook()
+        self.memory = MemoryBook()
+        self._reflections: dict[str, Future[list[BeliefDraft]]] = {}
 
     # --- public ---------------------------------------------------------------
 
@@ -82,11 +84,11 @@ class VillageEngine:
         self._expire_offers()
         if v.tick % v.rules.ticks_per_day == 0:
             self._day_boundary(order)
+            self._start_reflections(order)
+        self._collect_reflections()
         for cid in order:
             if v.citizens[cid].activity.type in ("idle", "thinking"):
                 self._decide(v.citizens[cid])
-        if len(self.events) > FEED_MEMORY:
-            del self.events[: len(self.events) - FEED_MEMORY]
         return [e for e in self.events if e.id >= first_new]
 
     def run(self, ticks: int) -> list[Event]:
@@ -388,11 +390,68 @@ class VillageEngine:
         self._apply_decision(c, decision)
 
     def _observe_for_decision(self, c: Citizen) -> Observation:
-        """Observe, then mark the delivered messages as shown to this citizen's policy."""
+        """Observe, attach recalled memories, and mark delivered messages as shown."""
         obs = self.observe(c.id)
         if obs.new_messages:
             c.seen_message_id = max(m.id for m in obs.new_messages)
+        people = {m.sender for m in obs.new_messages}
+        people |= {o.proposer for o in obs.offers_for_me} | {o.recipient for o in obs.my_offers}
+        tags = {e.type for e in obs.active_events}
+        tags |= {item for item, n in c.inventory.items() if n < 2}
+        obs.recall = self.memory.retrieve(
+            c.id, people, tags, self.village.tick, self.village.rules.ticks_per_day
+        )
         return obs
+
+    # --- reflection ---------------------------------------------------------------
+
+    def _start_reflections(self, order: list[str]) -> None:
+        """At the day boundary, ask each policy that can reflect to review the past day."""
+        v = self.village
+        since = v.tick - v.rules.ticks_per_day
+        for cid in order:
+            reflect = getattr(self.policies[cid], "reflect", None)
+            if reflect is None or cid in self._reflections:
+                continue
+            c = v.citizens[cid]
+            memories = [
+                m for m in self.memory.of(cid) if m.kind != "semantic" and m.created_tick > since
+            ]
+            ctx = ReflectionContext(
+                citizen_id=cid,
+                name=c.name,
+                day=v.day - 1,
+                memories=sorted(memories, key=lambda m: m.created_tick),
+                personality=c.personality,
+            )
+            if self.executor is None:
+                self._store_beliefs(c, reflect(ctx))
+            else:
+                self._reflections[cid] = self.executor.submit(reflect, ctx)
+
+    def _collect_reflections(self) -> None:
+        for cid, future in list(self._reflections.items()):
+            if not future.done():
+                continue
+            del self._reflections[cid]
+            c = self.village.citizens[cid]
+            try:
+                drafts = future.result()
+            except Exception as err:  # a failed reflection must never corrupt the world
+                self._log("reflection_failed", cid, f"{c.name} couldn't reflect: {err}", False)
+                continue
+            self._store_beliefs(c, drafts)
+
+    def _store_beliefs(self, c: Citizen, drafts: list[BeliefDraft]) -> None:
+        stored = self.memory.add_beliefs(c.id, drafts, self.village.tick)
+        if stored:
+            n = len(stored)
+            self._log(
+                "reflected",
+                c.id,
+                f"{c.name} reflected on the day and formed {n} belief{'s' if n != 1 else ''}.",
+                beliefs=n,
+            )
 
     def _apply_decision(self, c: Citizen, decision: Decision) -> None:
         if decision.current_goal and decision.current_goal != c.current_goal:
@@ -797,6 +856,7 @@ class VillageEngine:
     def _on_event(self, event: Event) -> None:
         """Every logged event passes through here once: relationships (and memory) update."""
         self.relationships.apply_event(event, self.village)
+        self.memory.record_event(event, self.village)
 
 
 def default_engine() -> VillageEngine:

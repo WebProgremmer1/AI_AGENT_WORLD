@@ -8,6 +8,7 @@ cost; once it's used up the citizen continues its routine or waits.
 """
 
 from civilization.village.actions import Decision, Wait, Work
+from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.model import WORKPLACE
 from civilization.village.observation import Observation
 from civilization.village.policy import Policy
@@ -84,6 +85,14 @@ class TriggeredPolicy:
         decision = self.inner.decide(obs.model_copy(update={"triggers": reasons}))
         self._last = decision
         return decision
+
+    def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
+        """End-of-day reflection by the inner policy, if it has one (one model call)."""
+        reflect = getattr(self.inner, "reflect", None)
+        if reflect is None:
+            return []
+        self.calls += 1
+        return reflect(ctx)
 
     def _routine(self, obs: Observation) -> Decision | None:
         """Keep doing the same work, if that's still possible."""
