@@ -3,7 +3,7 @@
 
 // ---------- panel tabs ----------
 
-const PANELS = ["clans", "people", "events", "saves", "numbers"];
+const PANELS = ["clans", "relations", "people", "events", "saves", "numbers"];
 function showPanel(name, focus = false) {
   if (!PANELS.includes(name)) name = "clans";
   for (const p of PANELS) {

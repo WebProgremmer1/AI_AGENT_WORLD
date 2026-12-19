@@ -52,6 +52,7 @@
 
       <nav class="panel-tabs" role="tablist" aria-label="Dashboard">
         <button type="button" role="tab" id="tab-clans" aria-controls="panel-clans" data-panel="clans">Clans</button>
+        <button type="button" role="tab" id="tab-relations" aria-controls="panel-relations" data-panel="relations">Relationships</button>
         <button type="button" role="tab" id="tab-people" aria-controls="panel-people" data-panel="people">Villagers</button>
         <button type="button" role="tab" id="tab-events" aria-controls="panel-events" data-panel="events">Make something happen</button>
         <button type="button" role="tab" id="tab-saves" aria-controls="panel-saves" data-panel="saves">Saves</button>
@@ -159,6 +160,22 @@
         </details>
       </section>
 
+      <!-- Relationships: who gets on with whom -->
+      <section id="panel-relations" class="panel" role="tabpanel" aria-labelledby="tab-relations" hidden>
+        <p class="lead">Who gets on with whom. Green lines are friendships, red dashed lines are feuds, and thicker lines mean stronger feelings. Click a villager to see only their ties.</p>
+        <p id="rel-headline" class="rel-headline" aria-live="polite"></p>
+        <div class="sift" role="group" aria-label="Show relationships">
+          <span class="sift-label">Show</span>
+          <button type="button" data-rel="all" aria-pressed="true">Friends and feuds</button>
+          <button type="button" data-rel="good" aria-pressed="false">Only friends</button>
+          <button type="button" data-rel="bad" aria-pressed="false">Only feuds</button>
+        </div>
+        <div class="rel-layout">
+          <div id="rel-map" class="rel-map"></div>
+          <aside id="rel-side" class="rel-side" aria-live="polite"></aside>
+        </div>
+      </section>
+
       <!-- Villagers: everyone and what they are doing now -->
       <section id="panel-people" class="panel" role="tabpanel" aria-labelledby="tab-people" hidden>
         <p class="lead">Everyone in the village and what they are doing. Select a name to see them on the right.</p>
@@ -255,12 +272,6 @@
           <div id="metrics" class="metrics-grid"></div>
         </details>
         <details>
-          <summary>Trust between villagers</summary>
-          <div class="exp-row"><label>Seen from <select id="focus"></select></label></div>
-          <p class="hint">Green lines mean trust, dashed red lines mean distrust. Arrows point at the person being judged. Click a name to look from their side.</p>
-          <div id="trust"></div>
-        </details>
-        <details>
           <summary>Promises and deals</summary>
           <p class="hint">Deals villagers agreed to, and whether they kept them by the due time.</p>
           <div id="agreements"></div>
@@ -297,5 +308,6 @@
   <script src="/static/app.js"></script>
   <script src="/static/experiments.js"></script>
   <script src="/static/dashboard.js"></script>
+  <script src="/static/relationships.js"></script>
 </body>
 </html>

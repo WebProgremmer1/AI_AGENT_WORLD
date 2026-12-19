@@ -212,3 +212,35 @@ button.primary:hover:not(:disabled) { background: #1b3028; }
   .tempt-row > :first-child { grid-column: 1 / -1; }
   .crime-story { padding-left: 0; }
 }
+
+/* ---------- relationship map ---------- */
+.rel-headline { margin: 0 0 12px; font-size: 15px; color: var(--ink); min-height: 1.4em; }
+.rel-headline .rel-k { color: var(--ink-soft); }
+.rel-headline .rel-sep { color: var(--line); }
+.rel-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
+.rel-map { background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.rel-map svg { display: block; width: 100%; height: auto; }
+.rel-node { cursor: pointer; transition: opacity .15s; }
+.rel-node text { font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.rel-node.is-focus text { font-weight: 700; font-size: 14px; }
+.rel-node.dim { opacity: .25; }
+.rel-node:hover circle, .rel-node:focus-visible circle { stroke-width: 5; }
+.rel-node:focus { outline: none; }
+.rel-node:focus-visible text { text-decoration: underline; }
+.rel-line { transition: opacity .15s; }
+.rel-lines:hover .rel-line { opacity: .15; }
+.rel-lines .rel-line:hover { opacity: 1; }
+.rel-side h3 { margin: 0 0 6px; }
+.rel-side h4 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-soft); }
+.rel-side > button { margin-bottom: 4px; }
+.rel-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rel-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0 3px 8px; border-left: 3px solid var(--ok); }
+.rel-list.bad li { border-left: 3px dashed var(--danger); }
+.rel-note { font-size: 12px; color: var(--ink-soft); text-align: right; }
+.rel-why { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.rel-why .up { color: var(--ok); }
+.rel-why .down { color: var(--danger); }
+.rel-side p { margin: 0 0 10px; }
+.rel-legend { margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; }
+.rel-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 900px) { .rel-layout { grid-template-columns: 1fr; } }
