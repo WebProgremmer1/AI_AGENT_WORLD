@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from civilization.village import conflict
 from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
@@ -90,6 +91,15 @@ def create_village_app(
         except ValueError as err:
             raise HTTPException(422, str(err)) from err
         return {"event": event.model_dump()}
+
+    @app.post("/api/clans")
+    def clans(request: conflict.ClanOrder) -> dict:
+        with runner.lock:
+            try:
+                conflict.order(runner.engine, request)
+            except ValueError as err:
+                raise HTTPException(422, str(err)) from err
+            return conflict.observer_view(runner.engine)
 
     @app.post("/api/save")
     def save(request: SaveRequest) -> dict:

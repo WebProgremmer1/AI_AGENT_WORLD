@@ -34,6 +34,8 @@ from civilization.village.tools import (
     ACTION_TOOL_NAMES,
     ACTION_TOOLS,
     BELIEF_TOOL,
+    CLAN_DIPLOMACY_TOOL,
+    CLAN_STATEMENT_TOOL,
     parse_decision,
 )
 
@@ -70,12 +72,19 @@ class VillageLLMPolicy:
         prompt = turn_prompt(obs)
         trace = DecisionTrace(tick=obs.tick, triggers=obs.triggers, prompt=prompt, outcome="")
         self.traces.append(trace)
+        extra_tools = []
+        if obs.clan_statements:
+            extra_tools.append(CLAN_STATEMENT_TOOL)
+        if obs.clan_diplomacy:
+            extra_tools.append(CLAN_DIPLOMACY_TOOL)
+        action_tools = [*ACTION_TOOLS, *extra_tools]
+        action_names = ACTION_TOOL_NAMES | {tool.name for tool in extra_tools}
         messages: list[Message] = [UserMessage(content=prompt)]
         for _ in range(MAX_ATTEMPTS):
             if self.budget is not None and not self.budget.try_acquire():
                 return self._fallback(trace, "the village's model-call budget is used up")
             try:
-                response = self.client.complete(system, messages, ACTION_TOOLS, self.max_tokens)
+                response = self.client.complete(system, messages, action_tools, self.max_tokens)
             except LLMError as err:
                 if err.fatal:
                     raise
@@ -86,7 +95,7 @@ class VillageLLMPolicy:
                 self.budget.record(response.usage)
             if response.stop_reason == "refusal":
                 return self._fallback(trace, "the model declined to answer")
-            calls = [c for c in response.tool_calls if c.name in ACTION_TOOL_NAMES]
+            calls = [c for c in response.tool_calls if c.name in action_names]
             if not calls:
                 messages += [response.as_message(), UserMessage(content=NO_TOOL_NUDGE)]
                 continue

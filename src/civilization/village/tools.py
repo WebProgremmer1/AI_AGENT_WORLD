@@ -171,6 +171,24 @@ def parse_decision(call: ToolCall) -> Decision:
     )
 
 
+CLAN_DIPLOMACY_TOOL = _tool(
+    "clan_diplomacy",
+    "Choose one of your currently available clan diplomatic actions.",
+    choice={
+        "type": "string",
+        "enum": ["demand", "reject", "declare", "peace", "accept", "ceasefire"],
+    },
+)
+
+
+CLAN_STATEMENT_TOOL = _tool(
+    "clan_statement",
+    "Choose one of the listed statements about a reported incident.",
+    incident=_integer("Incident number from your list."),
+    statement={"type": "string", "enum": ["accuse", "testify", "withhold"]},
+)
+
+
 BELIEF_TOOL = ToolSpec(
     name="record_beliefs",
     description="Record up to 3 short beliefs you have formed from today's memories. "

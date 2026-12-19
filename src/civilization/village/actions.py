@@ -136,6 +136,17 @@ class Quarry(BaseModel):
     type: Literal["quarry"] = "quarry"
 
 
+class ClanStatement(BaseModel):
+    type: Literal["clan_statement"] = "clan_statement"
+    incident: int = Field(ge=0)
+    statement: Literal["accuse", "testify", "withhold"]
+
+
+class ClanDiplomacy(BaseModel):
+    type: Literal["clan_diplomacy"] = "clan_diplomacy"
+    choice: Literal["demand", "reject", "declare", "peace", "accept", "ceasefire"]
+
+
 AnyAction = (
     MoveTo
     | Work
@@ -157,6 +168,8 @@ AnyAction = (
     | AnswerContract
     | Deliver
     | GiveGift
+    | ClanStatement
+    | ClanDiplomacy
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

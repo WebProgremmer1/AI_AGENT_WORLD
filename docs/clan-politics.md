@@ -1,0 +1,38 @@
+# Clan politics
+
+Run the village with the normal launcher or start a scripted simulation:
+
+```sh
+uv run civilization village --policy mock
+```
+
+Open the village dashboard and choose **Form clans**. This assigns residents to
+Riverside and Hill. Villages with at least five people also get a neutral Meadow
+clan. The initial dispute concerns access to the existing forest.
+
+- **Rumors.** Schedule a storm from the experiment panel. On activation, the
+  storm damages the food store at the market and removes up to four pantry food.
+  Nearby citizens become witnesses. Advance the simulation for the leader's
+  announcement and any witness account. Watch the activity feed and inspect a
+  citizen or a claim to see what reached them.
+- **Investigations.** Pick a claim and investigate as a clan leader who has
+  heard it. A finding depends on testimony the leader has received. A storm
+  with nobody nearby can yield an inconclusive finding.
+- **War.** Demand access on one side, reject the demand on the other, then
+  declare from the demanding side. A declaration also requires tension of at
+  least 55. Contesting the forest requires available members near its door.
+  Control and injuries are temporary. Guards can consume surplus food and
+  exhaustion can force a settlement.
+- **Diplomacy.** Offer peace or a ceasefire from one side and accept it from the
+  other. Meadow can mediate an outstanding peace offer while unaffiliated, or
+  accept a defensive supply pact and honor or refuse it when the other party
+  is attacked.
+
+The dashboard uses observer mode. With the normal LLM policy, relevant leaders
+and witnesses can use the existing budgeted decision loop for statements and
+diplomacy. The engine revalidates the action against the current world. Scripted
+play supplies the storm statement fallback, and the dashboard offers direct
+diplomatic controls in either mode.
+
+Clan state is stored with the village. Older saves load with the feature
+disabled, and villages that have not formed clans omit this state when saved.

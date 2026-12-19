@@ -44,6 +44,10 @@ def triggers(prev: Observation | None, last: Decision | None, obs: Observation) 
         reasons.append("a technology was discovered")
     if obs.community.get("sharing_custom") != prev.community.get("sharing_custom"):
         reasons.append("the village sharing custom changed")
+    if obs.clan_statements and obs.clan_statements != prev.clan_statements:
+        reasons.append("you can make a statement about a reported incident")
+    if obs.clan_diplomacy and obs.clan_diplomacy != prev.clan_diplomacy:
+        reasons.append("your clan has a new diplomatic choice")
     if obs.contracts != prev.contracts:
         reasons.append("your agreements changed")
     if any(prev.tick < k.due_tick - rules.work_ticks <= obs.tick for k in obs.contracts):

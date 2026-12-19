@@ -310,7 +310,107 @@ function updateActiveEvents(snap) {
   $("active-events").replaceChildren(...items);
 }
 
+function renderClans(snap) {
+  const politics = snap.clan_politics || {};
+  const dispute = politics.dispute;
+  const select = $("clan-claim");
+  const side = $("clan-side");
+  side.options[2].hidden = !politics.leaders?.Meadow;
+  if (side.selectedOptions[0].hidden) side.value = "Riverside";
+  const clan = side.value;
+  const other = clan === "Riverside" ? "Hill" : "Riverside";
+  const claims = politics.claims || [];
+  const selected = Math.min(Number(select.value), claims.length - 1);
+  select.replaceChildren(...claims.map((claim, index) => new Option(claim.text, index)));
+  select.value = selected < 0 ? "" : String(selected);
+  select.disabled = !claims.length;
+  const war = politics.at_war;
+  const pending = dispute?.demands.includes(clan);
+  const neutral = clan === "Meadow";
+  const offer = dispute?.peace_offer;
+  const pactDuty = neutral && war && dispute.defense_pact && !dispute.pact_response
+    && dispute.defense_pact !== dispute.wars.at(-1).declared_by;
+  const enabled = {
+    start: !dispute, demand: dispute && !war && !pending && !neutral,
+    reject: dispute && !war && !neutral && dispute.demands.includes(other)
+      && !dispute.rejected.includes(other),
+    declare: dispute && !war && !neutral && dispute.rejected.includes(clan)
+      && dispute.tension >= 55,
+    contest: war && !neutral && dispute.truce_until <= snap.tick,
+    peace: dispute && !offer && !neutral && (war || dispute.demands.length),
+    ceasefire: war && !offer && !neutral,
+    accept: offer && !neutral && !offer.startsWith(clan + ":"),
+    pact: politics.leaders?.Meadow && !war && !dispute.defense_pact
+      && (!neutral || dispute.pact_offer),
+    honor: pactDuty, refuse: pactDuty,
+    mediate: neutral && !dispute.defense_pact && offer?.endsWith(":peace"),
+    investigate: selected >= 0,
+  };
+  for (const button of document.querySelectorAll("[data-clan-order]")) {
+    button.disabled = !enabled[button.dataset.clanOrder];
+  }
+  const level = dispute?.tension || 0;
+  const band = level >= 80 ? "Critical" : level >= 55 ? "Hostile" : level >= 30 ? "Uneasy" : "Peaceful";
+  $("clan-status").textContent = dispute
+    ? `${band} · ${level}/100 · ${war ? "At war" : "At peace"} · ${placeName(dispute.location)}`
+    : "Form clans, then schedule a storm in the experiment panel.";
+  const detail = [];
+  if (offer) detail.push(el("p", offer.replace(":", " offered ")));
+  if (dispute?.defense_pact) {
+    detail.push(el("p", `Meadow has a defense pact with ${dispute.defense_pact}.`));
+  }
+  if (dispute?.truce_until > snap.tick) {
+    detail.push(el("p", `Ceasefire through tick ${dispute.truce_until - 1}.`));
+  }
+  const speech = $("clan-speech");
+  speech.textContent = politics.speech?.message || "";
+  speech.hidden = !speech.textContent;
+  if (dispute?.controller) detail.push(el("p", `${dispute.controller} controls the disputed site.`));
+  if (war) detail.push(el("p", Object.entries(dispute.exhaustion)
+    .map(([name, value]) => `${name} exhaustion ${value}/100`).join(" · ")));
+  const agreement = dispute?.agreements.at(-1);
+  if (agreement) detail.push(el("p", `Last agreement · ${agreement.term}`));
+  const claim = claims[selected];
+  if (claim) {
+    const beliefs = Object.values(claim.beliefs);
+    const counts = ["believes", "unsure", "disbelieves"]
+      .map(stance => `${beliefs.filter(value => value === stance).length} ${stance}`);
+    detail.push(el("p", `${citizenName(claim.author)} · Tick ${claim.tick} · ${counts.join(" · ")}`));
+    const incident = politics.incidents[claim.incident];
+    detail.push(el("p", `Observer record · ${incident.cause} · ${incident.food_lost} food lost`, "hint"));
+    for (const r of claim.receptions.slice(-8)) {
+      detail.push(el("p", `Tick ${r.tick} · ${citizenName(r.speaker)} → ${citizenName(r.listener)}`));
+    }
+    for (const finding of politics.findings.filter(f => f.claim === selected)) {
+      detail.push(el("p", `${citizenName(finding.actor)} found the claim ${finding.result}.`));
+    }
+  }
+  $("clan-detail").replaceChildren(...detail);
+}
+
+for (const id of ["clan-side", "clan-claim"]) {
+  $(id).addEventListener("change", () => { if (state.snap) renderClans(state.snap); });
+}
+for (const button of document.querySelectorAll("[data-clan-order]")) {
+  button.addEventListener("click", async () => {
+    try {
+      await api("/api/clans", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          action: button.dataset.clanOrder, clan: $("clan-side").value,
+          claim: Number($("clan-claim").value),
+        }),
+      });
+      await refresh();
+    } catch (err) {
+      showError(err);
+    }
+  });
+}
+
 function updateHeader(snap) {
+  renderClans(snap);
   $("day").textContent = `Day ${snap.day}`;
   $("time-of-day").textContent = timeOfDayName(snap);
   $("population").textContent = `${snap.population} citizens`;
@@ -434,6 +534,17 @@ async function renderInspector() {
   };
   if (state.snap?.forest_limit) row("Forest", `${c.harvested_today} of ${state.snap.forest_limit} wood today`);
   if (c.activity.training_for) row("Studying", c.activity.training_for);
+  const knowledge = c.clan_knowledge;
+  if (knowledge?.clan) {
+    row("Clan", `${knowledge.clan} · ${knowledge.position} on war`);
+    for (const incident of knowledge.firsthand) {
+      row("Firsthand", `${incident.cause} at ${placeName(incident.location)} · Tick ${incident.tick}`);
+    }
+    for (const claim of knowledge.claims) {
+      const source = claim.sources.map(r => citizenName(r.speaker)).join(", ") || "own statement";
+      row("Claim", `${claim.stance} · ${claim.text} · heard from ${source}`);
+    }
+  }
   row("Goal", c.current_goal);
   row("Life goal", c.long_term_goal);
   const doing = c.activity.type === "moving" ? `walking to ${placeName(c.activity.destination)}` : ACTIVITY[c.activity.type];

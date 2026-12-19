@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from civilization.village.conflict import ClanPolitics
 from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
@@ -295,6 +296,9 @@ class Village(BaseModel):
     buildings: dict[str, Building]
     obstacles: list[Obstacle] = []
     citizens: dict[str, Citizen]
+    politics: ClanPolitics = Field(
+        default_factory=ClanPolitics, exclude_if=lambda politics: politics.dispute is None
+    )
     woodlot_stock: int = 30
     messages: list[Message] = []
     offers: dict[str, TradeOffer] = {}
