@@ -83,6 +83,10 @@ function renderSocial(m, snap) {
   drawTrust(...latestSocial);
   const goods = bundle => Object.entries(bundle).filter(([,n]) => n)
     .map(([item,n]) => `${n} ${item==="tools" && n===1?"tool":item}`).join(", ") || "—";
+  // The server sends open agreements plus the newest finished ones; rebuild only on change.
+  const key = JSON.stringify([m.agreements, m.agreements_total]);
+  if ($("agreements").dataset.key === key) return;
+  $("agreements").dataset.key = key;
   const agreements = m.agreements.slice().reverse();
   if (!agreements.length) {
     $("agreements").textContent = "No promises proposed yet.";
@@ -92,7 +96,15 @@ function renderSocial(m, snap) {
     agreements.map(k => [k.id, `${citizenName(k.proposer)} → ${citizenName(k.recipient)}`,
       goods(k.delivery), goods(k.advance), k.due_tick, k.status, k.outcome_event || "—"]));
   agreements.forEach((k,i) => t.rows[i+1].className = k.status);
-  $("agreements").replaceChildren(t);
+  const total = m.agreements_total ?? agreements.length;
+  if (total <= agreements.length) {
+    $("agreements").replaceChildren(t);
+    return;
+  }
+  const counts = Object.entries(m.agreements_by_status || {}).filter(([, n]) => n)
+    .map(([status, n]) => `${n} ${status}`).join(" · ");
+  const note = el("p", `Showing ${agreements.length} of ${total}: every open agreement and the most recent finished ones. All time: ${counts}.`, "hint");
+  $("agreements").replaceChildren(note, t);
 }
 
 // One neighbourhood at a time keeps both directions readable with twenty citizens.

@@ -7,12 +7,25 @@ relationship history. No universal "wealth" number: each resource is shown separ
 from collections import defaultdict
 from typing import TYPE_CHECKING, get_args
 
-from civilization.village.model import ITEMS, RESOURCES, OfferStatus
+from civilization.village.model import ITEMS, RESOURCES, Contract, OfferStatus
 
 if TYPE_CHECKING:
     from civilization.village.engine import VillageEngine
 
 RECENT_CHANGES = 50
+# The page fetches metrics on every tick, so finished agreements are capped: a long run
+# would otherwise resend thousands of them several times a second. Open ones are always sent.
+RECENT_AGREEMENTS = 50
+OPEN_AGREEMENTS = ("pending", "active")
+
+
+def agreement_ledger(contracts: dict[str, Contract]) -> list[dict]:
+    """Every open agreement plus the newest finished ones, in creation order."""
+    finished = [k.id for k in contracts.values() if k.status not in OPEN_AGREEMENTS]
+    recent = set(finished[-RECENT_AGREEMENTS:])
+    return [
+        k.model_dump() for k in contracts.values() if k.status in OPEN_AGREEMENTS or k.id in recent
+    ]
 
 
 def village_metrics(engine: "VillageEngine") -> dict:
@@ -20,6 +33,11 @@ def village_metrics(engine: "VillageEngine") -> dict:
     by_status = {status: 0 for status in get_args(OfferStatus)}
     for offer in v.offers.values():
         by_status[offer.status] += 1
+    agreement_counts = {
+        status: 0 for status in get_args(Contract.model_fields["status"].annotation)
+    }
+    for contract in v.contracts.values():
+        agreement_counts[contract.status] += 1
 
     # Completed exchanges grouped by resource pair (single-item sides only), named in
     # alphabetical order so both directions of the same pair are counted together.
@@ -114,7 +132,9 @@ def village_metrics(engine: "VillageEngine") -> dict:
             }
             for key, rel in sorted(engine.relationships.edges.items())
         ],
-        "agreements": [k.model_dump() for k in v.contracts.values()],
+        "agreements": agreement_ledger(v.contracts),
+        "agreements_total": len(v.contracts),
+        "agreements_by_status": agreement_counts,
         "offers_by_status": by_status,
         "exchanges": exchanges,
         "gifts": gifts,

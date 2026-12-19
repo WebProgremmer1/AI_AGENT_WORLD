@@ -285,6 +285,59 @@ def test_metrics_count_gifts_and_hungry_days():
     assert m["gifts"] == []
 
 
+def add_contracts(e, statuses):
+    """Contracts in creation order, as the engine stores them."""
+    from civilization.village.model import Contract
+
+    for n, status in enumerate(statuses, start=1):
+        e.village.contracts[f"deal-{n}"] = Contract(
+            id=f"deal-{n}",
+            proposer="emma",
+            recipient="arthur",
+            delivery=Items(food=1),
+            advance=Items(),
+            created_tick=n,
+            due_tick=n + 40,
+            status=status,
+        )
+
+
+def test_metrics_send_open_and_recent_agreements_only():
+    # The page polls metrics every tick, so a long run must not resend the whole ledger.
+    from civilization.village.metrics import RECENT_AGREEMENTS
+
+    e = engine_with()
+    old = RECENT_AGREEMENTS + 10
+    add_contracts(e, ["active"] + ["kept"] * old + ["pending", "broken"])
+    m = village_metrics(e)
+    ids = [k["id"] for k in m["agreements"]]
+    total = old + 3
+    # every open one, however old (deal-1, deal-62), plus only the 50 newest finished ones
+    # (deal-63 and kept deal-13..61); creation order kept
+    first_recent = total - RECENT_AGREEMENTS  # one slot of the tail is the open deal-62
+    assert ids == ["deal-1", *[f"deal-{n}" for n in range(first_recent, total + 1)]]
+    assert (
+        len([k for k in m["agreements"] if k["status"] in ("kept", "broken")]) == RECENT_AGREEMENTS
+    )
+    assert m["agreements_total"] == total
+    assert m["agreements_by_status"] == {
+        "pending": 1,
+        "active": 1,
+        "declined": 0,
+        "expired": 0,
+        "kept": old,
+        "broken": 1,
+    }
+
+
+def test_metrics_short_ledger_is_sent_whole():
+    e = engine_with()
+    add_contracts(e, ["kept", "pending", "declined"])
+    m = village_metrics(e)
+    assert [k["id"] for k in m["agreements"]] == ["deal-1", "deal-2", "deal-3"]
+    assert m["agreements_total"] == 3
+
+
 def test_metrics_endpoint():
     with TestClient(create_village_app(three_citizen_engine)) as client:
         client.post("/api/step", params={"ticks": 5})
