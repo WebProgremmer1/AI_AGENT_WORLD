@@ -280,7 +280,7 @@ def test_observation_shows_my_offers_but_not_others_inventories():
 
 
 def test_mock_village_barters_and_nobody_starves():
-    e, _ = build_village("mock")
+    e, _ = build_village("mock", "three_citizens")
     before = total_goods(e)
     e.run(400)
     assert len(events_of(e, "trade_accepted")) >= 5
