@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 if [ "$#" -eq 0 ]; then
-    set -- village --village twenty_citizens
+    set -- village --village first_contact_frontier
 fi
 if [ -x .venv/bin/civilization ]; then
     exec .venv/bin/civilization "$@"

@@ -20,13 +20,13 @@ def validate(v: Village, c: Citizen, a: CivicAction) -> str | None:
         return None
     here = v.building_at(c.tile)
     if isinstance(a, Contribute):
-        if not here or here.kind != "market" or c.count("food") < a.food:
+        if not here or here.kind != "market" or here.planned or c.count("food") < a.food:
             return "bring enough food to the market"
     elif isinstance(a, Quarry):
         if not here or here.kind != "quarry" or c.needs.energy < 10:
             return "gather at the quarry with at least 10 energy"
     else:
-        if not here or here.kind != "workshop" or not v.storm:
+        if not here or here.kind != "workshop" or not v.workshop_damaged(here.id):
             return "repairs require a damaged workshop at your location"
         if not c.count("stone") and c.count("wood") < 2:
             return "repairs require one stone or two wood"
@@ -77,8 +77,13 @@ def apply(engine: "VillageEngine", c: Citizen, a: CivicAction, why: str) -> None
         c.inventory[item] -= qty
         for e in v.environment:
             if e.type == "storm" and e.status == "active":
-                e.status = "ended"
-                e.end_tick = v.tick
+                if engine.rules_version < 4:
+                    e.status = "ended"
+                    e.end_tick = v.tick
+                else:
+                    site = v.building_at(c.tile)
+                    assert site is not None
+                    e.repaired_sites.append(site.id)
         engine._log(
             "workshop_repaired",
             c.id,

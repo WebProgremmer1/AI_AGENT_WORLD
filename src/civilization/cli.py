@@ -209,9 +209,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(str(err))
     elif args.command == "village":
         scenario = args.village
-        if scenario == "first_contact" and not args.load:
+        if scenario in {"first_contact", "first_contact_frontier"} and not args.load:
             from civilization.village.first_contact import build
 
+            founding = scenario == "first_contact_frontier"
             scenario = build(
                 args.pass_after,
                 args.riverside_food,
@@ -219,6 +220,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.riverside_wood,
                 args.hill_wood,
             )
+            if founding:
+                from civilization.village.frontier import found
+
+                scenario = found(scenario)
         run_village(args.host, args.port, args.ticks, args.policy, args.load, village=scenario)
     return 0
 

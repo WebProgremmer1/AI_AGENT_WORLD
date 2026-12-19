@@ -16,6 +16,7 @@ EventType = Literal[
     "wood_shortage",
     "winter",
     "storm",
+    "hurricane",
     "discovery",
     "new_citizen",
     "wealthy_trader",
@@ -50,11 +51,21 @@ PRESETS["storm", "mild"] = {"food_yield_multiplier": 0.3, "field_energy_multipli
 #   1: food output rounded down (the published Milestone 4 rules)
 #   2: under changed weather, the rounded-off fraction carried in thousandths
 #   3: the fraction carried exactly; storms cut food yields and make field work harder
-RULES_VERSION = 3
+#   4: persistent rain, crop failures in drought/frost, and hurricane damage.
+RULES_VERSION = 4
+CURRENT_PRESETS = {
+    **PRESETS,
+    ("drought", "mild"): {"food_yield_multiplier": 0.0},
+    ("drought", "severe"): {"food_yield_multiplier": 0.0},
+    ("winter", "mild"): {"food_yield_multiplier": 0.0},
+    ("hurricane", "mild"): {"food_yield_multiplier": 0.0, "woodlot_fraction": 0.0},
+}
 LEGACY_PRESETS = {("storm", "mild"): {}}  # versions 1 and 2
 
 
 def presets_for(version: int) -> dict[tuple[str, str], dict[str, float]]:
+    if version >= 4:
+        return CURRENT_PRESETS
     return PRESETS if version >= 3 else PRESETS | LEGACY_PRESETS
 
 
@@ -75,6 +86,7 @@ class EnvironmentEvent(BaseModel):
     parameters: dict[str, float]
     public_description: str
     status: Literal["scheduled", "active", "ended"] = "scheduled"
+    repaired_sites: list[str] = Field(default_factory=list, exclude_if=lambda sites: not sites)
 
 
 def make_event(
@@ -105,7 +117,11 @@ def make_event(
 def _describe(kind: str, params: dict[str, float], days: str) -> str:
     if kind in PERMANENT:
         return PERMANENT[kind]
+    if kind == "hurricane":
+        return f"A hurricane flattened the forest. Fields and forests yield nothing for {days}."
     if kind == "winter":
+        if not params["food_yield_multiplier"]:
+            return f"Winter for {days}. Fields produce no food, and meals and work cost more."
         return f"Winter for {days}. Food yields fall 25%, meals and work cost more."
     if kind == "storm":
         closed = f"The workshop is closed for {days} unless repaired sooner."

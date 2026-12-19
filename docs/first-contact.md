@@ -32,3 +32,27 @@ When residents encounter each other, they can greet, observe, threaten, leave,
 or warn neighbours. Existing barter requires consent and available stock.
 Existing clan controls handle demands, territorial confrontations, ceasefires,
 and peace once first contact has occurred.
+
+## Founding and weather
+
+On macOS, open `Village.command` to start the two-settlement founding game,
+or run it directly:
+
+```sh
+uv run civilization village --village first_contact_frontier --policy mock
+```
+
+Residents begin outdoors with basic supplies, uncultivated sites, and natural
+forests. They spend wood and time to build. Farmers plant bare fields,
+wait for the plants to grow, then harvest. Crop height advances with game time.
+Choose **Survey site** in **Village expansion** to add a project. You can also
+use this control in a settled village to open new land without removing its
+existing buildings.
+
+Schedule **Rainstorm**, **Drought**, **Winter**, or **Hurricane** from
+**Experiments**. Rainstorms default to two game days and reduce field output
+to 30%. Repairing a workshop allows work there while the storm continues.
+Drought and winter stop field production. A hurricane also clears forest
+stock and prevents regrowth until it ends. Stored food remains available
+during harvest failures. Earlier recordings retain their original weather
+rules when replayed.

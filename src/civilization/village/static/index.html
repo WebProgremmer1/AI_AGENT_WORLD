@@ -43,6 +43,15 @@
           <ol id="contact-chronicle" class="feed"></ol>
         </details>
       </section>
+      <section id="frontier-panel" aria-labelledby="frontier-title">
+        <h2 id="frontier-title">Village expansion</h2>
+        <p id="frontier-status" role="status"></p>
+        <form id="expansion-form" class="exp-row">
+          <label>Settlement <select id="expansion-settlement"><option>Riverside</option><option>Hill</option></select></label>
+          <label>New site <select id="expansion-kind"><option value="farm">Farm</option><option value="home">Home</option><option value="market">Market</option><option value="workshop">Workshop</option></select></label>
+          <button type="submit">Survey site</button>
+        </form>
+      </section>
       <div id="marker-choice" role="group" aria-label="Choose a resident" hidden></div>
       <p id="village-life" class="life"></p>
       <p id="error" class="error" role="alert" hidden></p>
@@ -60,7 +69,8 @@
               <option value="drought">Drought</option>
               <option value="harvest">Abundant harvest (+50%)</option>
               <option value="winter">Winter</option>
-              <option value="storm">Storm damage</option>
+              <option value="storm">Rainstorm</option>
+              <option value="hurricane">Hurricane</option>
               <option value="discovery">Open a stone quarry</option>
               <option value="technology">Discover improved tools</option>
               <option value="new_citizen">New farmer</option>
@@ -71,8 +81,8 @@
           </label>
           <label id="exp-severity-label">Severity
             <select id="exp-severity">
-              <option value="mild">Mild: farm yields −50%</option>
-              <option value="severe">Severe: farm yields −70%</option>
+              <option value="mild">Mild drought · no harvest</option>
+              <option value="severe">Severe drought · no harvest</option>
             </select>
           </label>
           <label>Days <input id="exp-days" type="number" min="1" max="10" value="2" required></label>

@@ -44,6 +44,8 @@ def triggers(prev: Observation | None, last: Decision | None, obs: Observation) 
         reasons.append("a technology was discovered")
     if obs.community.get("sharing_custom") != prev.community.get("sharing_custom"):
         reasons.append("the village sharing custom changed")
+    if obs.construction != prev.construction:
+        reasons.append("construction projects changed")
     if obs.first_contact != prev.first_contact:
         reasons.append("your knowledge of the mountain route or visitors changed")
     if obs.clan_statements and obs.clan_statements != prev.clan_statements:

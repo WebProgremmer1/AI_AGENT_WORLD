@@ -20,10 +20,11 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, conflict, contracts, first_contact
+from civilization.village import community, conflict, contracts, first_contact, frontier
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
+    Build,
     CancelTrade,
     ClanDiplomacy,
     ClanStatement,
@@ -111,6 +112,7 @@ class VillageEngine:
             for worker in v.citizens.values():
                 worker.harvested_today = 0
         self._update_environment()
+        frontier.clear_failed_crops(self)
         order = self.turn_order()
         for cid in order:
             self._advance(v.citizens[cid])
@@ -125,6 +127,7 @@ class VillageEngine:
             conflict.daily(self)
             self._start_reflections(order)
         self._collect_reflections()
+        frontier.develop(self)
         for cid in order:
             if v.citizens[cid].activity.type in ("idle", "thinking"):
                 self._decide(v.citizens[cid])
@@ -175,6 +178,12 @@ class VillageEngine:
         civic = v.community()
         if local:
             civic = civic | {"pantry": local.pantry, "forest_stock": local.wood}
+        if self.rules_version >= 4:
+            civic["storm"] = any(
+                b.kind == "workshop" and not b.planned and v.workshop_damaged(b.id)
+                for b in v.buildings.values()
+                if not world or world.territory(b.door[0]) == world.residents[cid]
+            )
 
         others = []
         for o in sorted(v.citizens.values(), key=lambda c: c.id):
@@ -234,6 +243,7 @@ class VillageEngine:
             community=civic,
             local_places=local_places if world else {},
             first_contact=first_contact.knowledge(self, cid),
+            construction=frontier.projects(v, cid),
             clan_knowledge=conflict.citizen_view(self, cid) if v.politics.dispute else None,
             clan_statements=conflict.statement_options(self, cid),
             clan_diplomacy=conflict.diplomacy_options(self, cid),
@@ -337,8 +347,15 @@ class VillageEngine:
             "population": len(v.citizens),
             "clan_politics": conflict.observer_view(self),
             "first_contact": first_contact.overview(self),
+            "frontier": v.frontier.model_dump() if v.frontier else None,
+            "crop_weather_blocked": food_multiplier(v.environment) == 0,
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
+            "damaged_workshops": [
+                b.id
+                for b in v.buildings.values()
+                if b.kind == "workshop" and v.workshop_damaged(b.id)
+            ],
             "open_offers": len(v.open_offers()),
             "buildings": [b.model_dump() for b in v.buildings.values()],
             "obstacles": [o.model_dump() for o in v.obstacles],
@@ -423,7 +440,7 @@ class VillageEngine:
                     event.end_tick = v.tick
                 if event.type == "storm":
                     conflict.storm_damage(self)
-                if event.type == "wood_shortage":
+                if event.type in {"wood_shortage", "hurricane"}:
                     fraction = event.parameters["woodlot_fraction"]
                     if v.first_contact:
                         for stock in v.first_contact.settlements.values():
@@ -753,6 +770,8 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, Build):
+            return frontier.check_build(v, c, action.site)
         if isinstance(action, ContactResponse):
             return first_contact.validate_response(self, c.id, action)
         if isinstance(action, ClanDiplomacy):
@@ -776,7 +795,7 @@ class VillageEngine:
             job = v.jobs.get(action.occupation)
             if not r.training_ticks or not job or action.occupation == c.occupation:
                 return "choose a different available occupation in a village with training"
-            if v.storm and v.buildings[job.workplace].kind == "workshop":
+            if v.buildings[job.workplace].kind == "workshop" and v.workshop_damaged(job.workplace):
                 return "workshop closed for repairs"
             if c.tile != v.buildings[job.workplace].door:
                 return f"train at the {job.workplace}"
@@ -914,7 +933,9 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, ContactResponse):
+        if isinstance(action, Build):
+            frontier.build(self, c, action.site)
+        elif isinstance(action, ContactResponse):
             first_contact.respond(self, c.id, action)
         elif isinstance(action, ClanDiplomacy):
             conflict.apply_diplomacy(self, c.id, action.choice)
@@ -1128,6 +1149,8 @@ class VillageEngine:
                 tools=-1,
             )
             return
+        if frontier.plant_or_harvest(self, c, job.workplace):
+            return
         using_tool = c.activity.use_tool and c.equipped_tool_uses > 0 and job.tool_helps
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
@@ -1165,6 +1188,10 @@ class VillageEngine:
     def _missing_inputs(self, c: Citizen) -> str | None:
         job = self.village.job_of(c.id)
         v = self.village
+        if v.buildings[job.workplace].planned:
+            return "the workplace has not been built"
+        if pending := frontier.field_ready(v, job.workplace):
+            return pending
         dispute = v.politics.dispute
         if dispute:
             if dispute.injury_until.get(c.id, 0) > v.tick:
@@ -1175,7 +1202,7 @@ class VillageEngine:
                 and v.politics.membership.get(c.id) != dispute.controller
             ):
                 return "another clan controls the workplace"
-        if v.storm and v.buildings[job.workplace].kind == "workshop":
+        if v.buildings[job.workplace].kind == "workshop" and v.workshop_damaged(job.workplace):
             return "the workshop is storm-damaged"
         if job.service == "merchant":
             return "merchants trade goods instead of producing them"

@@ -110,7 +110,7 @@ function drawGround(snap) {
 
 function drawBuildings(snap) {
   for (const b of snap.buildings) {
-    if (b.kind === "trail") continue;
+    if (b.kind === "trail" || b.planned) continue;
     const style = KIND_STYLE[b.kind];
     const x = b.x * TILE, y = b.y * TILE, w = b.w * TILE, h = b.h * TILE;
     if (b.kind === "forest") {
@@ -133,8 +133,17 @@ function drawBuildings(snap) {
         }
         ctx.restore();
       }
+      const crop = snap.frontier?.crops[b.id];
+      const progress = crop ? Math.min(1, (snap.tick - crop.planted) /
+        (crop.ready - crop.planted)) : 0;
       for (let row = y + 14; row < y + h - 6; row += 12) {
         ctx.beginPath(); ctx.moveTo(x + 10, row); ctx.lineTo(x + w - 10, row); ctx.stroke();
+        if (crop && !snap.crop_weather_blocked) {
+          ctx.fillStyle = progress >= 1 ? "#d6b447" : "#568849";
+          for (let col = x + 13; col < x + w - 9; col += 8) {
+            ctx.fillRect(col, row - 2 - progress * 6, 3, 2 + progress * 6);
+          }
+        }
       }
     } else if (b.kind === "market") {
       ctx.fillStyle = style.fill; ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
@@ -151,7 +160,7 @@ function drawBuildings(snap) {
     ctx.setLineDash([3, 3]);
     ctx.strokeRect(b.door[0] * TILE + 3, b.door[1] * TILE + 3, TILE - 6, TILE - 6);
     ctx.setLineDash([]);
-    const closed = b.kind === "workshop" && snap.community.storm;
+    const closed = snap.damaged_workshops?.includes(b.id);
     if (closed) {
       ctx.fillStyle = "rgba(130,32,16,.55)";
       ctx.fillRect(x,y,w,h);
@@ -320,7 +329,7 @@ function timeOfDayName(snap) {
   return `${name}, tick ${snap.time_of_day} of ${snap.ticks_per_day}`;
 }
 
-const EVENT_NAME = { winter:"winter",storm:"storm", drought: "drought", harvest: "abundant harvest", wood_shortage: "wood shortage" };
+const EVENT_NAME = { winter:"winter",storm:"rainstorm", hurricane:"hurricane", drought: "drought", harvest: "abundant harvest", wood_shortage: "wood shortage" };
 
 function updateActiveEvents(snap) {
   const items = (snap.active_events || []).map((e) => {
@@ -509,6 +518,17 @@ $("clan-perspective-open").addEventListener("click", async () => {
 
 function updateHeader(snap) {
   renderClans(snap);
+  if (snap.frontier) {
+    const planned = snap.buildings.filter(b => b.planned).length;
+    const building = Object.keys(snap.frontier.construction).length;
+    const crops = Object.values(snap.frontier.crops);
+    $("frontier-status").textContent =
+      `${planned} unfinished sites · ${building} under construction · ${crops.length} planted fields`
+      + (snap.crop_weather_blocked ? " · Crops cannot grow in this weather." : "");
+  } else {
+    $("frontier-status").textContent = "Survey a site to open new land for construction.";
+  }
+  $("expansion-settlement").disabled = !snap.first_contact;
   const contact = snap.first_contact;
   $("first-contact").hidden = !contact;
   $("world").hidden = !worldView;
@@ -551,7 +571,7 @@ function updateHeader(snap) {
   const life = snap.community;
   $("village-life").textContent = [
     `Pantry · ${life.pantry} food`, life.sharing_custom ? `Sharing custom · ${life.contributors} donors` : null,
-    life.storm ? "Workshop closed · repair with 2 wood or 1 stone" : null,
+    snap.damaged_workshops?.length ? "Workshop closed · repair with 2 wood or 1 stone" : null,
     life.sheltered ? "Winter shelter built" : null,
     life.ballot ? `Forest vote open · ${life.votes} ballots` : null,
     ...life.technologies
@@ -967,9 +987,24 @@ $("reset").addEventListener("click", async () => {
   $("feed").replaceChildren();
   refresh();
 });
+$("expansion-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  try {
+    await api("/api/expansion", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({kind: $("expansion-kind").value,
+        settlement: $("expansion-settlement").value}),
+    });
+    await refresh();
+  } catch (err) {
+    showError(err);
+  }
+});
+
 $("exp-type").addEventListener("change", (event) => {
   const drought = event.target.value === "drought";
-  $("exp-days").disabled = !["winter","drought","harvest","wood_shortage","storm"].includes(event.target.value);
+  $("exp-days").disabled = !["winter","drought","harvest","wood_shortage","storm","hurricane"].includes(event.target.value);
   $("exp-severity").disabled = !drought;
   if (!drought) $("exp-severity").value = "mild";
 });

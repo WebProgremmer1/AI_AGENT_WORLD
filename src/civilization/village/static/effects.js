@@ -34,14 +34,16 @@ function createVillageEffects(T, scene) {
     }
     const resized=width!==s.width || depth!==s.height;
     width=s.width;depth=s.height;
+    const weather=new Set(types);
+    if(types.has('hurricane'))weather.add('storm');
     for(const [event,name,shape,color] of [
       ['winter','snow','flake',0xffffff],['storm','rain','block',0x9fcbdc]
     ]){
-      if(precipitation.has(name) && (resized || !types.has(event))){
+      if(precipitation.has(name) && (resized || !weather.has(event))){
         const old=precipitation.get(name);
         layer.remove(old);old.dispose();precipitation.delete(name);batches.delete(name);
       }
-      if(types.has(event) && !precipitation.has(name)){
+      if(weather.has(event) && !precipitation.has(name)){
         const count=Math.ceil(width*depth*.85);
         const particles=batch(name,shape,color,Array.from({length:count},()=>[0,0,0,1,1,1]));
         particles.frustumCulled=false;
@@ -58,9 +60,10 @@ function createVillageEffects(T, scene) {
       batch('dry earth','block',0xa98152,Array.from({length:width*2},(_,i)=>
         [random(i)*width-.5,.023,random(i+80)*depth-.5,.28,.02,.035,random(i+40)*3]));
     }
-    if(types.has('storm'))batch('clouds','flake',0x596e80,Array.from({length:14},(_,i)=>
+    if(weather.has('storm'))batch('clouds','flake',0x596e80,Array.from({length:14},(_,i)=>
       [width*(.16+.64*random(i)),4+random(i+20),depth*.1+random(i+90),1.9,.68,1.2]));
     for(const b of s.buildings){
+      if(b.planned)continue;
       const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
       const stock=settlementAt(s,b.door[0])?.[1];
       if(b.kind==='forest'){
@@ -69,10 +72,11 @@ function createVillageEffects(T, scene) {
           [b.door[0]-.34+(i%3)*.17,.12+Math.floor(i/3)*.15,b.door[1]-.35,
             .17,.58,.17,0,Math.PI/2]));
       }
-      if(b.kind==='farm'&&types.has('harvest'))
+      if(b.kind==='farm'&&types.has('harvest')&&!s.crop_weather_blocked
+          &&(!s.frontier||s.frontier.crops[b.id]?.ready<=s.tick))
         batch(b.id+' harvest','flake',0xf29737,Array.from({length:b.w*b.h},(_,i)=>
           [b.x+i%b.w,.48,b.y+Math.floor(i/b.w),.3,.31,.3]));
-      if(b.kind==='workshop'&&s.community.storm)
+      if(b.kind==='workshop'&&s.damaged_workshops?.includes(b.id))
         batch(b.id+' repairs','block',0xc67b44,[[-.32,0],[.32,0]].map(([dx])=>[x+dx,.48,z+b.h*.45,.16,.96,.15]).concat([[x,.74,z+b.h*.45,.98,.16,.16]]));
       if(b.kind==='workshop'&&s.community.technologies.length)
         batch(b.id+' implements','flake',0x72c6d3,[[x-.45,.9,z+b.h*.43,.3,.16,.24],[x-.12,.9,z+b.h*.43,.3,.16,.24]]);

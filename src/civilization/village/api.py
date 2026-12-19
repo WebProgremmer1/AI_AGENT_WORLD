@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from civilization.village import conflict
+from civilization.village import conflict, frontier
 from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
@@ -26,6 +26,11 @@ STATIC_DIR = Path(str(resources.files("civilization.village").joinpath("static")
 
 class SpeedRequest(BaseModel):
     ticks_per_second: float
+
+
+class ExpansionRequest(BaseModel):
+    kind: frontier.ExpansionKind
+    settlement: str = "Riverside"
 
 
 class SaveRequest(BaseModel):
@@ -91,6 +96,15 @@ def create_village_app(
         except ValueError as err:
             raise HTTPException(422, str(err)) from err
         return {"event": event.model_dump()}
+
+    @app.post("/api/expansion")
+    def expand(request: ExpansionRequest) -> dict:
+        with runner.lock:
+            try:
+                site = frontier.queue_expansion(runner.engine, request.kind, request.settlement)
+            except ValueError as err:
+                raise HTTPException(422, str(err)) from err
+            return site.model_dump()
 
     @app.get("/api/clans/perspective/{citizen_id}")
     def clan_perspective(citizen_id: str) -> dict:

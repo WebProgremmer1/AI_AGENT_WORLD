@@ -115,6 +115,11 @@ def turn_prompt(obs: Observation) -> str:
     if r.forest_limit:
         lines.append(f"Your forest allowance today: {r.forest_limit - me.harvested_today} left.")
     lines.append("Local checks: " + ", ".join(f"{k} — {v}" for k, v in obs.available.items()))
+    if obs.construction:
+        lines.append(
+            f"Surveyed projects and wood costs: {obs.construction}. "
+            "Use build at the site. A farm must be built before planting and harvesting."
+        )
     if obs.first_contact:
         lines.append(f"Your knowledge of the settlements: {obs.first_contact}")
     if obs.clan_knowledge:

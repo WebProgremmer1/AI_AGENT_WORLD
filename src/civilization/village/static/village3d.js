@@ -27,10 +27,13 @@ function createVillageView(canvas, inspect) {
   let terrain, signature, yaw=.45, zoom=1,follow=false,lastFrame,selected;
   const people=new Map(), ray=new T.Raycaster();
   const effects=createVillageEffects(T,scene);
-  let types=new Set(),effectKey;
+  let types=new Set(),effectKey, lastCropTick, cropTickStart;
+  const growing=[];
   const baseJob = occupation => occupation.replace(/^hill_/, '');
   function build(s) {
-    const winter=types.has('winter'), dry=types.has('drought'), storm=types.has('storm');
+    const winter=types.has('winter'), dry=types.has('drought');
+    const storm=types.has('storm')||types.has('hurricane');
+    growing.length=0;
     scene.background.set(winter?0xd6e8f3:dry?0xffdda1:0xbdd9d3);
     if(storm)scene.background.lerp(new T.Color(0x8c9fae),.68);
     sun.color.set(storm?0xc4d6df:winter?0xe3eeff:dry?0xffc56d:0xffdfaa);
@@ -39,7 +42,7 @@ function createVillageView(canvas, inspect) {
     const part=(...args)=>mesh(terrain,...args), box=(...args)=>part('box',...args);
     box(0x997147,s.width/2-.5,-.63,s.height/2-.5,s.width,1.12,s.height);
     box(winter?0xe5eef2:dry?0xc9a363:0xa7be73,s.width/2-.5,-.11,s.height/2-.5,s.width,.22,s.height);
-    const markets=s.buildings.filter(b=>b.kind==='market');
+    const markets=s.buildings.filter(b=>b.kind==='market'&&!b.planned);
     const contact=s.first_contact;
     if(contact){
       const [,z]=contact.passage;
@@ -61,6 +64,14 @@ function createVillageView(canvas, inspect) {
     }
     for(const b of s.buildings){
       const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
+      if(b.planned){
+        if(s.frontier?.construction[b.id]){
+          for(const dx of [-1,1])for(const dz of [-1,1]){
+            box(0xa87346,x+dx*(b.w/2-.22),.24,z+dz*(b.h/2-.22),.13,.48,.13);
+          }
+        }
+        continue;
+      }
       const region=settlementAt(s,b.door[0])?.[0];
       const market=contact
         ? markets.find(site=>region && settlementAt(s,site.door[0])?.[0]===region)
@@ -76,7 +87,7 @@ function createVillageView(canvas, inspect) {
           const a=b.x+i%b.w,z1=b.y+Math.floor(i/b.w);
           if(a===b.door[0]&&z1===b.door[1])continue;
           box(0x755438,a,.5,z1,.22,1,.22);
-          if(types.has('wood_shortage') && i%2===0) {
+          if(types.has('hurricane') || (types.has('wood_shortage') && i%2===0)) {
             terrain.children[terrain.children.length-1].scale.y=.28;
             terrain.children[terrain.children.length-1].position.y=.14;
             continue;
@@ -86,8 +97,20 @@ function createVillageView(canvas, inspect) {
         }
       }else if(b.kind==='farm'){
         box(0x987144,x,.06,z,b.w-.12,.12,b.h-.12);
-        for(let i=0;i<b.w*3;i++) for(let j=0;j<b.h;j++)
-          part('cone',dry?0xab824c:i%3?0xeac054:0xf4d777,b.x-.29+i/3,.35,b.y+j,.29,dry?.25:types.has('harvest')?.94:.63,.69);
+        const crop=s.frontier?.crops[b.id];
+        for(let i=0;i<b.w*3;i++)for(let j=0;j<b.h;j++){
+          const row=b.x-.29+i/3;
+          if(s.crop_weather_blocked||(s.frontier&&!crop)){
+            box(0x805931,row,.125,b.y+j,.11,.025,.78);
+            continue;
+          }
+          const height=types.has('harvest')?.94:.63;
+          const stalk=part('cone',i%3?0xeac054:0xf4d777,row,.35,b.y+j,.29,height,.69);
+          if(crop){
+            stalk.name=b.id+' growing crop';
+            growing.push({stalk,crop,height,phase:i+j*.4});
+          }
+        }
       }else if(b.kind==='market'){
         for(const side of [-1,1]){
           const a=x+side*b.w*.29;
@@ -107,7 +130,7 @@ function createVillageView(canvas, inspect) {
         box(0x754b32,x,.39,z+d/2+.02,.45,.78,.09);
         box(0xffc46a,x+w*.31,.88,z+d/2+.02,.28,.34,.09);
         box(0x716957,x+w*.27,1.82,z-.2,.32,1.4,.36);
-        if(forge&&!storm)box(0xff9442,x+w*.35,.4,z+d/2+.13,.46,.45,.24);
+        if(forge&&!s.damaged_workshops?.includes(b.id))box(0xff9442,x+w*.35,.4,z+d/2+.13,.46,.45,.24);
       }
     }
     for(const o of s.obstacles){
@@ -134,6 +157,7 @@ function createVillageView(canvas, inspect) {
     contract_active:'Accepted',contract_declined:'Promise declined',
     clan_announcement:'Speaking',clan_rumor:'Sharing news',clan_investigation:'Inquiry',
     clan_contest:'Confrontation',clan_duty:'On duty',
+    building_started:'Building',building_completed:'Built',crop_planted:'Planted',
     first_contact:'First contact',contact_met:'Met visitor',contact_warning:'Warning',
     contact_greeted:'Greeting',contact_threatened:'Threat',landmark_discovered:'Discovered',
     daily_meal:'Ate',tool_broke:'Tool broke',shelter_built:'Shelter built'
@@ -196,11 +220,21 @@ function createVillageView(canvas, inspect) {
       .map(([name,stock])=>[name,stock.origin_x,stock.end_x])];
     const stocks=contact && Object.values(contact.settlements).map(stock=>
       [Math.min(12,Math.ceil(stock.pantry/3)),Math.min(9,Math.ceil(stock.wood/4))]);
-    const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types],layout]);
+    const fields=s.frontier && [s.frontier.crops,Object.keys(s.frontier.construction)];
+    const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types],layout,
+      fields,s.crop_weather_blocked,s.damaged_workshops]);
     const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3)),Math.min(9,Math.ceil(s.woodlot_stock/4)),stocks]);
     if(currentEffects!==effectKey){effects.rebuild(s,types);effectKey=currentEffects;}
     effects.animate(now);
     if(signature!==key){signature=key;build(s);}
+    if(lastCropTick!==s.tick){lastCropTick=s.tick;cropTickStart=now;}
+    const cropTime=s.tick+(s.playing?Math.min(1,(now-cropTickStart)*s.speed/1000):0);
+    for(const {stalk,crop,height,phase} of growing){
+      const progress=Math.max(0,Math.min(1,(cropTime-crop.planted)/(crop.ready-crop.planted)));
+      stalk.scale.y=height*(.12+.88*progress);
+      stalk.position.y=.12+stalk.scale.y*.5;
+      stalk.rotation.z=Math.sin(now*.0025+phase)*.09*progress;
+    }
     const groups=new Map();
     for(const c of s.citizens){
       const tile=c.x+','+c.y;

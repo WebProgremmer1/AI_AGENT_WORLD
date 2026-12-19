@@ -153,6 +153,11 @@ class ContactResponse(BaseModel):
     visitor: str
 
 
+class Build(BaseModel):
+    type: Literal["build"] = "build"
+    site: str
+
+
 AnyAction = (
     MoveTo
     | Work
@@ -177,6 +182,7 @@ AnyAction = (
     | ClanStatement
     | ClanDiplomacy
     | ContactResponse
+    | Build
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

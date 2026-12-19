@@ -76,12 +76,12 @@ def test_winter_and_discovery():
     e.schedule_event(EventRequest(type="winter", duration_days=1))
     e.schedule_event(EventRequest(type="technology"))
     e.run(4)
-    assert (c.count("food"), c.needs.energy) == (5, 85)
+    assert (c.count("food"), c.needs.energy) == (3, 85)
     assert e.village.rules.tool_bonus == 3
     with pytest.raises(ValueError):
         e.schedule_event(EventRequest(type="technology"))
     e.run(36)
-    assert c.count("food") == 3
+    assert c.count("food") == 1
     e.step()
     assert not e.village.winter
 
@@ -94,7 +94,7 @@ def test_storm_revalidates_work_and_can_be_repaired():
     assert c.count("wood") == 2 and c.count("tools") == 0 and e.validate(c, Work())
     assert not e.validate(c, Repair())
     e._apply_decision(c, Decision(action=Repair()))
-    assert c.count("wood") == 0 and not e.village.storm
+    assert c.count("wood") == 0 and not e.village.workshop_damaged("workshop")
     assert e.validate(c, Repair())
 
 
@@ -111,7 +111,8 @@ def test_quarry_is_reachable_and_stone_repairs():
     assert a.count("stone") == 1 and a.needs.energy == 90
     place(e, "arthur", "workshop")
     e._apply_decision(a, Decision(action=Repair()))
-    assert a.count("stone") == 0 and a.count("wood") == 1 and not e.village.storm
+    assert a.count("stone") == 0 and a.count("wood") == 1
+    assert not e.village.workshop_damaged("workshop")
 
 
 @pytest.mark.parametrize("kind", ["new_citizen", "wealthy_trader", "risky_trader"])

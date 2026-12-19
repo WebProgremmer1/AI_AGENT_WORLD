@@ -18,6 +18,7 @@ from typing import Protocol
 from civilization.village.actions import (
     AcceptTrade,
     AnswerContract,
+    Build,
     CancelTrade,
     Consume,
     ContactResponse,
@@ -122,6 +123,17 @@ class RoutinePolicy:
             ticks = math.ceil((100 - me.needs.energy) / rules.rest_energy_per_tick)
             return Decision(action=Rest(duration=ticks), summary="Resting until I'm fresh.")
         job = obs.jobs[me.occupation]
+        if obs.construction:
+            possible = [site for site, cost in obs.construction.items() if me.count("wood") >= cost]
+            priorities = [me.home, job.workplace]
+            if not job.draws_from_forest or me.count("wood") >= 5:
+                priorities.extend(possible)
+            target = next((site for site in priorities if site in possible), None)
+            if target:
+                action = (
+                    Build(site=target) if obs.location == target else MoveTo(destination_id=target)
+                )
+                return Decision(action=action, summary="Working on a settlement building.")
         if (
             rules.training_ticks
             and not me.count("food")
@@ -180,6 +192,13 @@ class RoutinePolicy:
         if job.draws_from_forest and self.forest_empty_on_day == obs.day:
             return self._idle(obs, "The forest is empty; waiting for it to regrow.")
         work_site = job.workplace
+        unavailable = obs.available.get("work", "ready")
+        if unavailable in {
+            "the crop is still growing",
+            "the weather prevents growing crops",
+            "the workplace has not been built",
+        }:
+            return self._idle(obs, unavailable.capitalize() + ".")
         if obs.location != work_site:
             return Decision(action=MoveTo(destination_id=work_site), summary="Heading to work.")
         return Decision(action=Work(), summary="Working.")

@@ -34,6 +34,7 @@ from civilization.village.tools import (
     ACTION_TOOL_NAMES,
     ACTION_TOOLS,
     BELIEF_TOOL,
+    BUILD_TOOL,
     CLAN_DIPLOMACY_TOOL,
     CLAN_STATEMENT_TOOL,
     CONTACT_RESPONSE_TOOL,
@@ -73,7 +74,7 @@ class VillageLLMPolicy:
         prompt = turn_prompt(obs)
         trace = DecisionTrace(tick=obs.tick, triggers=obs.triggers, prompt=prompt, outcome="")
         self.traces.append(trace)
-        extra_tools = []
+        extra_tools = [BUILD_TOOL] if obs.construction else []
         if obs.clan_statements:
             extra_tools.append(CLAN_STATEMENT_TOOL)
         if obs.clan_diplomacy:

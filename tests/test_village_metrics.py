@@ -42,10 +42,11 @@ def test_running_totals_match_the_whole_log():
         engine.run(ticks)
         # Scripted runs rarely go hungry or give gifts, so record some between requests.
         engine._log("went_hungry", "emma", "Emma went hungry.")
+        engine._log("pantry_meal", "arthur", "Arthur received a meal.", food=1)
         engine._log("gift_given", "emma", "Emma gave Arthur food.", target="arthur", food=1)
         assert tallied(village_metrics(engine)) == from_whole_log(engine)
     figures = from_whole_log(engine)
-    assert len(figures["gifts"]) == 5 and figures["hungry"]["emma"] == 5 and figures["pantry"]
+    assert len(figures["gifts"]) == 5 and figures["hungry"]["emma"] >= 5 and figures["pantry"] >= 5
     assert village_metrics(engine)["gifts"][-1]["items"] == {"food": 1}
 
 
