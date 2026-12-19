@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
+from civilization.village.events import HIDDEN_EVENT_TYPES
 from civilization.village.metrics import village_metrics
 from civilization.village.model import Village
 from civilization.village.runner import VillageRunner
@@ -72,9 +73,33 @@ def create_village_app(
         with runner.lock:
             log = runner.engine.events  # ids only increase, so find the cursor by bisection
             start = max(bisect_right(log, since, key=lambda e: e.id), len(log) - limit)
-            new = [e.model_dump() for e in log[start:]]
+            new = [{**e.model_dump(), "hidden": e.type in HIDDEN_EVENT_TYPES} for e in log[start:]]
             last = log[-1].id if log else 0
         return {"events": new, "last_id": last}
+
+    @app.get("/api/groups")
+    def groups() -> dict:
+        with runner.lock:
+            eng = runner.engine
+            return {
+                "groups": [
+                    {
+                        "id": g.id,
+                        "name": g.name,
+                        "purpose": g.purpose,
+                        "leader": g.leader,
+                        "members": list(g.members),
+                        "store_food": g.store_food,
+                        "barred": dict(g.barred),
+                        "recent": [
+                            e.model_dump()
+                            for e in eng.events
+                            if e.data.get("group") == g.id or e.id in g.history
+                        ][-10:],
+                    }
+                    for g in sorted(eng.village.groups.values(), key=lambda g: g.id)
+                ]
+            }
 
     @app.get("/api/metrics")
     def metrics() -> dict:

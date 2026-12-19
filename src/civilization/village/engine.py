@@ -431,8 +431,14 @@ class VillageEngine:
             for other in sorted(v.citizens)
             if other != cid
         }
+        group = v.groups.get(c.group or "")
+        role = None if group is None else ("leader" if group.leader == cid else "member")
         return {
             **c.model_dump(),
+            "traits": c.traits.model_dump(),
+            "group": c.group,
+            "role": role,
+            "knowledge": self._knowledge(cid),
             "location": here.id if here else None,
             "relationships": relationships,
             "memories": {
@@ -453,6 +459,25 @@ class VillageEngine:
             "messages": [m.model_dump() for m in talk][-15:],
             "offers": [o.model_dump() for o in trades][-10:],
         }
+
+    def _knowledge(self, cid: str) -> list[dict]:
+        """What this villager themselves remember about theft, help, rulings and changing sides.
+        Only their own memories: a villager who saw nothing has no theft entry."""
+        topics = {"theft", "help", "ruling"}
+        mine = [
+            m
+            for m in self.memory.of(cid)
+            if topics & set(m.tags) or m.details.get("event_type") == "changed_sides"
+        ]
+        return [
+            {
+                "content": m.content,
+                "provenance": m.provenance,
+                "evidence": m.details.get("evidence"),
+                "tick": m.created_tick,
+            }
+            for m in mine[:15]
+        ]
 
     # --- tick phases ------------------------------------------------------------
 
