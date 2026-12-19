@@ -79,6 +79,8 @@ def turn_prompt(obs: Observation) -> str:
         f"You have {inv}{tool}.",
         f"Current goal: {me.current_goal}",
     ]
+    if obs.active_events:
+        lines.append("Conditions: " + " ".join(e.public_description for e in obs.active_events))
     if obs.visible_stock:
         lines.append(f"The forest has {obs.visible_stock.get('wood', 0)} wood left.")
     lines += ["", "Where everyone is:"]

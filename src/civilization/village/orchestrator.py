@@ -21,6 +21,9 @@ def triggers(prev: Observation | None, last: Decision | None, obs: Observation) 
     rules = obs.rules
     if obs.day != prev.day:
         reasons.append(f"a new day (day {obs.day}) has begun")
+    if {e.id for e in obs.active_events} != {e.id for e in prev.active_events}:
+        now = "; ".join(e.public_description for e in obs.active_events) or "back to normal"
+        reasons.append(f"conditions changed: {now}")
     if obs.new_messages:
         senders = sorted({m.sender for m in obs.new_messages})
         reasons.append(

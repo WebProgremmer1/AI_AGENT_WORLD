@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from civilization.village.world_events import EnvironmentEvent
+
 Tile = tuple[int, int]
 ITEMS: tuple[str, ...] = ("food", "wood", "tools")
 Occupation = Literal["farmer", "lumberjack", "toolmaker"]
@@ -188,6 +190,8 @@ class Village(BaseModel):
     offers: dict[str, TradeOffer] = {}
     next_message_id: int = 1
     next_offer_id: int = 1
+    environment: list[EnvironmentEvent] = []  # scheduled, active and ended events
+    next_env_id: int = 1
 
     @model_validator(mode="after")
     def _check(self) -> "Village":

@@ -1,6 +1,7 @@
 """The world engine: the only code that changes village state.
 
 Each tick, in this order (spec §13):
+  0. start or end environmental events
   1. advance ongoing activities: walking one tile, work, rest, waiting
   2. deliver messages sent last tick; expire old trade offers
   3. at a day boundary: the daily meal for everyone, forest regrowth
@@ -37,6 +38,14 @@ from civilization.village.model import WORKPLACE, Citizen, Items, Message, Trade
 from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
 from civilization.village.policy import Policy
+from civilization.village.world_events import (
+    EnvironmentEvent,
+    EventRequest,
+    active,
+    food_multiplier,
+    make_event,
+    wood_capacity,
+)
 
 NEARBY_TILES = 3
 FEED_MEMORY = 5000  # events kept in memory (persistence arrives in Milestone 3)
@@ -63,6 +72,7 @@ class VillageEngine:
         v = self.village
         v.tick += 1
         first_new = self._next_id
+        self._update_environment()
         order = self.turn_order()
         for cid in order:
             self._advance(v.citizens[cid])
@@ -82,6 +92,20 @@ class VillageEngine:
         for _ in range(ticks):
             new += self.step()
         return new
+
+    def schedule_event(self, request: EventRequest) -> EnvironmentEvent:
+        """Validate and schedule an environmental event (experiment panel). Raises ValueError."""
+        v = self.village
+        event = make_event(request, v.tick, v.rules.ticks_per_day, v.next_env_id)
+        v.next_env_id += 1
+        v.environment.append(event)
+        self._log(
+            "environment_scheduled",
+            None,
+            f"Scheduled from tick {event.start_tick}: {event.public_description}",
+            env_id=event.id,
+        )
+        return event
 
     def turn_order(self) -> list[str]:
         ids = sorted(self.village.citizens)
@@ -130,6 +154,7 @@ class VillageEngine:
             nearby=[o.id for o in others if o.distance <= NEARBY_TILES],
             visible_stock=stock,
             rules=v.rules.model_copy(),
+            active_events=[e.model_copy(deep=True) for e in active(v.environment)],
             recent_results=[e.model_copy() for e in mine],
             citizens=others,
             new_messages=[m.model_copy() for m in received if m.id > me.seen_message_id],
@@ -166,7 +191,7 @@ class VillageEngine:
             "width": v.width,
             "height": v.height,
             "population": len(v.citizens),
-            "active_event": None,
+            "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
             "open_offers": sum(o.status == "pending" for o in v.offers.values()),
             "buildings": [b.model_dump() for b in v.buildings.values()],
@@ -203,6 +228,23 @@ class VillageEngine:
         }
 
     # --- tick phases ------------------------------------------------------------
+
+    def _update_environment(self) -> None:
+        v = self.village
+        for event in v.environment:
+            if event.status == "active" and v.tick >= event.end_tick:
+                event.status = "ended"
+                self._log(
+                    "environment_ended",
+                    None,
+                    f"Conditions are back to normal: the {event.type.replace('_', ' ')} is over.",
+                    env_id=event.id,
+                )
+            elif event.status == "scheduled" and v.tick >= event.start_tick:
+                event.status = "active"
+                if event.type == "wood_shortage":
+                    v.woodlot_stock = int(v.woodlot_stock * event.parameters["woodlot_fraction"])
+                self._log("environment_started", None, event.public_description, env_id=event.id)
 
     def _advance(self, c: Citizen) -> None:
         act = c.activity
@@ -273,7 +315,8 @@ class VillageEngine:
                     success=False,
                 )
         before = v.woodlot_stock
-        v.woodlot_stock = min(r.woodlot_capacity, v.woodlot_stock + r.woodlot_regrowth)
+        capacity = wood_capacity(v.environment, r.woodlot_capacity)
+        v.woodlot_stock = max(v.woodlot_stock, min(capacity, v.woodlot_stock + r.woodlot_regrowth))
         if v.woodlot_stock != before:
             self._log(
                 "regrowth",
@@ -653,7 +696,7 @@ class VillageEngine:
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
         if c.occupation == "farmer":
-            amount = self._yield(r.farm_yield + bonus, hungry)
+            amount = self._yield(r.farm_yield + bonus, hungry, food_multiplier(v.environment))
             c.inventory["food"] += amount
             delta = {"food": amount}
         elif c.occupation == "lumberjack":
@@ -689,8 +732,9 @@ class VillageEngine:
         return self.village.citizens[cid].name
 
     @staticmethod
-    def _yield(base: int, hungry: bool) -> int:
-        return math.floor(base / 2) if hungry else base
+    def _yield(base: int, hungry: bool, multiplier: float = 1.0) -> int:
+        """Spec §10: base (plus tool bonus) x event multiplier x hunger multiplier, rounded down."""
+        return math.floor(base * multiplier * (0.5 if hungry else 1.0) + 1e-9)
 
     def _path(self, c: Citizen, goal: tuple[int, int]) -> list[tuple[int, int]] | None:
         v = self.village
