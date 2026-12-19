@@ -252,9 +252,14 @@ def help_apply(engine: "VillageEngine", d: Dilemma, option: str) -> None:
 
 
 def expire_requests(engine: "VillageEngine") -> None:
-    """At a day boundary: a request not answered by the end of the next day is refused."""
+    """At a day boundary: a request not answered by the end of the next day is refused,
+    and answered requests more than two days old are dropped."""
     v = engine.village
     tpd = v.rules.ticks_per_day
+    # Answered requests older than two days are no longer needed.
+    v.help_requests[:] = [
+        r for r in v.help_requests if not (r.answered and v.tick - r.tick > 2 * tpd)
+    ]
     for req in v.help_requests:
         if req.answered or v.tick < (req.tick // tpd + 2) * tpd:
             continue

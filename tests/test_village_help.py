@@ -204,3 +204,17 @@ def test_scripted_villagers_do_not_ask_before_v4():
     arthur.inventory["food"] = 0
     arthur.needs.hunger = 90
     assert not isinstance(RoutinePolicy().decide(e.observe("arthur")).action, AskForHelp)
+
+
+def test_old_answered_requests_are_pruned_at_the_day_boundary():
+    e = v4(emma=Answers("refuse"))
+    ask(e)
+    e.step()
+    assert e.village.help_requests[0].answered
+    tpd = e.village.rules.ticks_per_day
+    e.run(tpd)  # one day on: still kept
+    assert len(e.village.help_requests) == 1
+    e.run(2 * tpd)  # more than two days old: gone
+    assert e.village.help_requests == []
+    ask(e)  # ids keep counting up
+    assert e.village.help_requests[0].id == 2
