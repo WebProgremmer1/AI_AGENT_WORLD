@@ -27,9 +27,31 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     page = browser.new_page(base_url=origin, viewport={"width": 1440, "height": 960})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    # Capture the actual Three.js scene when the renderer adds its first object.
+    page.route(
+        "**/app.js",
+        lambda route: route.fulfill(
+            response=(response := route.fetch()),
+            body="""const addToScene = THREE.Scene.prototype.add;
+                THREE.Scene.prototype.add = function (...objects) {
+                  window.testVillageScene = this;
+                  return addToScene.apply(this, objects);
+                };"""
+            + response.text(),
+        ),
+    )
     page.goto(origin)
-    expect(page.locator("#map")).to_be_visible()
-    expect(page.locator("#world")).to_be_hidden()
+    expect(page.locator("#world")).to_be_visible()
+    expect(page.locator("#map")).to_be_hidden()
+    page.wait_for_function("""() => {
+      const scene = window.testVillageScene;
+      return scene?.getObjectByName('Riverside') && scene.getObjectByName('Hill')
+        && scene.getObjectByName('Mountain pass gate')
+        && scene.getObjectByName('market pantry').count === 5
+        && scene.getObjectByName('hill_market pantry').count === 2
+        && scene.getObjectByName('forest log pile').count === 3
+        && scene.getObjectByName('hill_forest log pile').count === 8;
+    }""")
     expect(page.locator("#pass-status")).to_contain_text("closed until tick 120")
     expect(page.locator("#settlement-stocks")).to_contain_text("Riverside")
     expect(page.locator("#settlement-stocks")).to_contain_text("Hill")
@@ -44,6 +66,7 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     step(120)
     expect(page.locator("#pass-status")).to_contain_text("opened at tick 120")
     expect(page.locator("#pass-status")).to_contain_text("No cross-village encounter yet.")
+    page.wait_for_function("() => !window.testVillageScene.getObjectByName('Mountain pass gate')")
     events = step(360)
     encounter = next(e for e in events if e["type"] == "first_contact")
     snapshot = page.request.get("/api/snapshot").json()
@@ -66,12 +89,21 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     actor = next(c["name"] for c in snapshot["citizens"] if c["id"] == encounter["actor"])
     page.locator("#citizens button", has_text=actor).click()
     expect(page.locator("#inspector")).to_contain_text("Visitors met")
-    assert not errors, errors
     if path := os.environ.get("FIRST_CONTACT_SCREENSHOT"):
         page.locator(".map-frame").screenshot(path=path)
+    for event in ("drought", "winter", "storm"):
+        page.select_option("#exp-type", event)
+        with page.expect_response(lambda r: r.url.endswith("/api/environment")) as response:
+            page.get_by_role("button", name="Apply event").click()
+        assert response.value.ok, response.value.text()
+    step(1)
+    page.wait_for_function("""() => ['snow', 'rain', 'dry earth'].every(
+      name => window.testVillageScene.getObjectByName(name)?.isInstancedMesh
+    )""")
+    if path := os.environ.get("FIRST_CONTACT_WEATHER_SCREENSHOT"):
+        page.locator(".map-frame").screenshot(path=path)
+    assert not errors, errors
     browser.close()
     server.should_exit = True
     thread.join(5)
-    print(
-        "Browser verified closed and open pass, first contact, cross-village trade and inspector."
-    )
+    print("Browser verified both 3D settlements, pass, trade, inspector and overlapping weather.")

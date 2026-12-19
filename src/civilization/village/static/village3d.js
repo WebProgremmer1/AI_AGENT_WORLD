@@ -28,6 +28,7 @@ function createVillageView(canvas, inspect) {
   const people=new Map(), ray=new T.Raycaster();
   const effects=createVillageEffects(T,scene);
   let types=new Set(),effectKey;
+  const baseJob = occupation => occupation.replace(/^hill_/, '');
   function build(s) {
     const winter=types.has('winter'), dry=types.has('drought'), storm=types.has('storm');
     scene.background.set(winter?0xd6e8f3:dry?0xffdda1:0xbdd9d3);
@@ -38,14 +39,38 @@ function createVillageView(canvas, inspect) {
     const part=(...args)=>mesh(terrain,...args), box=(...args)=>part('box',...args);
     box(0x997147,s.width/2-.5,-.63,s.height/2-.5,s.width,1.12,s.height);
     box(winter?0xe5eef2:dry?0xc9a363:0xa7be73,s.width/2-.5,-.11,s.height/2-.5,s.width,.22,s.height);
-    const market=s.buildings.find(b=>b.kind==='market');
+    const markets=s.buildings.filter(b=>b.kind==='market');
+    const contact=s.first_contact;
+    if(contact){
+      const [,z]=contact.passage;
+      const west=contact.settlements.Riverside.end_x-1;
+      const east=contact.settlements.Hill.origin_x;
+      box(0xdabc87,(west+east)/2,.018,z,east-west+.55,.028,.72);
+      if(!contact.opened){
+        const [x]=contact.passage;
+        for(const side of [-1,1])box(0x78543d,x,.46,z+side*.44,.2,.92,.17).name='Mountain pass gate';
+        for(const y of [.34,.7])box(0xa87346,x,y,z,.14,.14,.99).name='Mountain pass gate';
+      }
+      for(const [name,stock] of Object.entries(contact.settlements)){
+        const sign=new T.Sprite(labelMaterial(name));
+        sign.name=name;
+        sign.position.set((stock.origin_x+stock.end_x-1)/2,.28,s.height-.14);
+        sign.scale.set(4.8,1.2,1);
+        terrain.add(sign);
+      }
+    }
     for(const b of s.buildings){
       const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
+      const region=settlementAt(s,b.door[0])?.[0];
+      const market=contact
+        ? markets.find(site=>region && settlementAt(s,site.door[0])?.[0]===region)
+        : markets[0];
       if(market){
         const [a,c]=b.door,[u,v]=market.door;
         box(0xdabc87,(a+u)/2,.012,c,Math.abs(a-u)+.55,.025,.55);
         box(0xdabc87,u,.014,(c+v)/2,.55,.025,Math.abs(c-v)+.55);
       }
+      if(b.kind==='trail')continue;
       if(b.kind==='forest'){
         for(let i=0;i<b.w*b.h;i++){
           const a=b.x+i%b.w,z1=b.y+Math.floor(i/b.w);
@@ -88,7 +113,13 @@ function createVillageView(canvas, inspect) {
     for(const o of s.obstacles){
       const x=o.x+(o.w-1)/2,z=o.y+(o.h-1)/2;
       if(o.kind==='water')box(winter?0xb9deec:0x69b4bf,x,.055,z,o.w,.1,o.h);
-      else part('ball',0x929893,x,.25,z,o.w,.83,o.h);
+      else if(contact && x===contact.passage[0]){
+        for(let tile=o.y;tile<o.y+o.h;tile++){
+          const height=1.8+.65*Math.sin(tile*2.1);
+          const rock=part('ball',winter?0xc7d3d7:0x929893,x,height*.38,tile,1.55,height,1.7);
+          rock.rotation.y=tile*.81;
+        }
+      }else part('ball',0x929893,x,.25,z,o.w,.83,o.h);
     }
   }
   // Display recent ledger outcomes beside the citizen who caused them.
@@ -103,6 +134,8 @@ function createVillageView(canvas, inspect) {
     contract_active:'Accepted',contract_declined:'Promise declined',
     clan_announcement:'Speaking',clan_rumor:'Sharing news',clan_investigation:'Inquiry',
     clan_contest:'Confrontation',clan_duty:'On duty',
+    first_contact:'First contact',contact_met:'Met visitor',contact_warning:'Warning',
+    contact_greeted:'Greeting',contact_threatened:'Threat',landmark_discovered:'Discovered',
     daily_meal:'Ate',tool_broke:'Tool broke',shelter_built:'Shelter built'
   };
   const majorEvents = new Set(['trade_accepted','gift_given','contract_kept','contract_broken',
@@ -139,7 +172,7 @@ function createVillageView(canvas, inspect) {
     const legs=[-.095,.095].map(x=>piece('box',0x494c48,x,.15,0,.135,.29,.16));
     piece('cylinder',c.color,0,.47,0,.43,.44,.34);
     piece('ball',0xd8a275,0,.81,0,.36,.4,.37);
-    piece('cylinder',c.occupation==='farmer'?0xdfb957:0x674c3e,0,.95,0,.4,.12,.38);
+    piece('cylinder',baseJob(c.occupation)==='farmer'?0xdfb957:0x674c3e,0,.95,0,.4,.12,.38);
     const arms=[-.235,.235].map(x=>piece('box',c.color,x,.52,0,.12,.29,.14));
     const ring=new T.Mesh(new T.RingGeometry(.31,.39,24),new T.MeshBasicMaterial({color:0xffcf49,side:T.DoubleSide}));
     ring.rotation.x=-Math.PI/2;ring.position.y=.035;root.add(ring);
@@ -158,8 +191,13 @@ function createVillageView(canvas, inspect) {
     selected=id; lastFrame=s;
     for(const [citizen,notice] of notices)if(notice.until<s.tick)notices.delete(citizen);
     types=new Set((s.active_events||[]).map(e=>e.type));
-    const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types]]);
-    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3)),Math.min(9,Math.ceil(s.woodlot_stock/4))]);
+    const contact=s.first_contact;
+    const layout=contact && [contact.opened,contact.passage,Object.entries(contact.settlements)
+      .map(([name,stock])=>[name,stock.origin_x,stock.end_x])];
+    const stocks=contact && Object.values(contact.settlements).map(stock=>
+      [Math.min(12,Math.ceil(stock.pantry/3)),Math.min(9,Math.ceil(stock.wood/4))]);
+    const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types],layout]);
+    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3)),Math.min(9,Math.ceil(s.woodlot_stock/4)),stocks]);
     if(currentEffects!==effectKey){effects.rebuild(s,types);effectKey=currentEffects;}
     effects.animate(now);
     if(signature!==key){signature=key;build(s);}
@@ -183,8 +221,9 @@ function createVillageView(canvas, inspect) {
       const swing=Math.sin(now*.009+c.name.length);
       p.legs.forEach((leg,i)=>leg.rotation.x=c.activity==='moving'?swing*(i?-.52:.52):0);
       p.arms.forEach((arm,i)=>arm.rotation.x=c.activity==='working'?-.7+swing*.65:c.activity==='moving'?swing*(i?.35:-.35):0);
-      if(p.job!==c.occupation){
-        p.prop.clear();p.job=c.occupation;
+      const job=baseJob(c.occupation);
+      if(p.job!==job){
+        p.prop.clear();p.job=job;
         const tool=(shape,color,x,y,z,w,h,d)=>mesh(p.prop,shape,color,x,y,z,w,h,d);
         if(['lumberjack','toolmaker','builder','farmer'].includes(p.job)){
           tool('box',0x805339,0,.05,.16,.055,.08,.54);

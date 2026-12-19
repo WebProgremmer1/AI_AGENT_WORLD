@@ -293,7 +293,7 @@ try {
 }
 
 function render(now) {
-  if (state.snap && worldView && !state.snap.first_contact) {
+  if (state.snap && worldView) {
     worldView.draw(state.snap,citizenPositions(now),state.selected,now);
   } else if (state.snap) {
     drawGround(state.snap);
@@ -511,9 +511,9 @@ function updateHeader(snap) {
   renderClans(snap);
   const contact = snap.first_contact;
   $("first-contact").hidden = !contact;
-  $("world").hidden = !worldView || !!contact;
-  canvas.hidden = !!worldView && !contact;
-  document.querySelector(".camera-bar").hidden = !worldView || !!contact;
+  $("world").hidden = !worldView;
+  canvas.hidden = !!worldView;
+  document.querySelector(".camera-bar").hidden = !worldView;
   if (contact) {
     const meeting = contact.first_meeting === null
       ? "No cross-village encounter yet." : `First contact at tick ${contact.first_meeting}.`;

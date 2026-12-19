@@ -1,3 +1,9 @@
+function settlementAt(snapshot, x) {
+  return Object.entries(snapshot.first_contact?.settlements || {}).find(
+    ([, stock]) => x >= stock.origin_x && x < stock.end_x
+  );
+}
+
 // Each batch shares a single draw call. Positions come from the map in the snapshot.
 function createVillageEffects(T, scene) {
   const layer = new T.Group();
@@ -13,6 +19,7 @@ function createVillageEffects(T, scene) {
     if (!positions.length) return;
     if (!mats.has(color)) mats.set(color,new T.MeshStandardMaterial({color,flatShading:true}));
     const m = new T.InstancedMesh(shapes[shape],mats.get(color),positions.length);
+    m.name=name;
     positions.forEach(([x,y,z,w,h,d,angle=0,tilt=0],i)=>{
       dummy.position.set(x,y,z); dummy.scale.set(w,h,d); dummy.rotation.set(tilt,angle,0);
       dummy.updateMatrix(); m.setMatrixAt(i,dummy.matrix);
@@ -55,8 +62,9 @@ function createVillageEffects(T, scene) {
       [width*(.16+.64*random(i)),4+random(i+20),depth*.1+random(i+90),1.9,.68,1.2]));
     for(const b of s.buildings){
       const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
+      const stock=settlementAt(s,b.door[0])?.[1];
       if(b.kind==='forest'){
-        const logs=Math.min(9,Math.ceil((s.woodlot_stock||0)/4));
+        const logs=Math.min(9,Math.ceil((stock?.wood ?? s.woodlot_stock ?? 0)/4));
         batch(b.id+' log pile','stalk',0x9d6942,Array.from({length:logs},(_,i)=>
           [b.door[0]-.34+(i%3)*.17,.12+Math.floor(i/3)*.15,b.door[1]-.35,
             .17,.58,.17,0,Math.PI/2]));
@@ -69,15 +77,15 @@ function createVillageEffects(T, scene) {
       if(b.kind==='workshop'&&s.community.technologies.length)
         batch(b.id+' implements','flake',0x72c6d3,[[x-.45,.9,z+b.h*.43,.3,.16,.24],[x-.12,.9,z+b.h*.43,.3,.16,.24]]);
       if(b.kind==='market'){
-        const sacks=Math.min(12,Math.ceil(s.community.pantry/3));
-        batch('pantry','flake',0xe9be78,Array.from({length:sacks},(_,i)=>
+        const sacks=Math.min(12,Math.ceil((stock?.pantry ?? s.community.pantry)/3));
+        batch(b.id+' pantry','flake',0xe9be78,Array.from({length:sacks},(_,i)=>
           [x-.48+(i%4)*.3,.18+Math.floor(i/8)*.25,z+b.h*.4+Math.floor(i%8/4)*.26,.2,.24,.19]));
-        if(s.community.ballot)batch('ballot box','block',0x416888,[[x,.34,z-.7,.6,.68,.48],[x,.76,z-.7,.42,.14,.25]]);
-        if(s.community.sharing_custom)batch('market flags','crown',0xe6b34c,[[-1],[1]].map(([v])=>[x+v*b.w*.29,2.05,z,.32,.4,.32]));
+        if(s.community.ballot)batch(b.id+' ballot box','block',0x416888,[[x,.34,z-.7,.6,.68,.48],[x,.76,z-.7,.42,.14,.25]]);
+        if(s.community.sharing_custom)batch(b.id+' market flags','crown',0xe6b34c,[[-1],[1]].map(([v])=>[x+v*b.w*.29,2.05,z,.32,.4,.32]));
       }
       if(b.kind==='home'&&s.community.sheltered)
         batch(b.id+' firewood','stalk',0x865331,Array.from({length:4},(_,i)=>[x-.48+i*.2,.22,z+b.h*.37,.23,.44,.23]));
-      if(b.kind==='quarry')batch('stone piles','flake',0xc3c9ce,Array.from({length:7},(_,i)=>
+      if(b.kind==='quarry')batch(b.id+' stone piles','flake',0xc3c9ce,Array.from({length:7},(_,i)=>
         [x+random(i)-.5,.2,z+random(i+40)-.5,.32,.28,.39]));
     }
   }
