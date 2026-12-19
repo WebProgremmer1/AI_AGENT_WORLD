@@ -17,6 +17,7 @@ from civilization.village.branches import Comparison, compare, replay
 from civilization.village.dilemmas import Dilemma, Option, scripted_answer
 from civilization.village.engine import default_engine
 from civilization.village.llm_policy import VillageLLMPolicy
+from civilization.village.memory import NOT_REMEMBERED
 from civilization.village.model import load_village
 from civilization.village.policy import RoutinePolicy
 from civilization.village.saves import read_save, restore_engine, write_save
@@ -272,7 +273,7 @@ def test_answers_save_and_replay(tmp_path, monkeypatch):
     row = data["answers"][0]
     row["answer"] = "b" if row["answer"] == "a" else "a"
     path.write_text(json.dumps(data))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="did not match"):
         replay(tmp_path, "d-event")
 
 
@@ -289,3 +290,37 @@ def test_replay_checks_answer_order(tmp_path, monkeypatch):
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="answer order"):
         replay(tmp_path, "d-base")
+
+
+def test_pose_rejects_all_zero_weights_and_unknown_fields():
+    e = engine3()
+    register_test_kind(e)
+    zero = [Option(id="a", text="a", weight=0), Option(id="b", text="b", weight=0)]
+    with pytest.raises(ValueError, match="weight"):
+        e.pose("help", "emma", zero, [])
+    with pytest.raises((TypeError, ValueError), match="colour"):
+        e.pose("help", "emma", OPTIONS, [], colour="red")
+    assert e.pose("help", "emma", OPTIONS, [], subject="noah", amount=2).amount == 2
+
+
+def test_failing_executor_answer_is_logged_then_falls_back():
+    class Broken(RoutinePolicy):
+        def answer(self, d):
+            raise RuntimeError("boom")
+
+    e = engine3()
+    e.policies["emma"] = Broken()
+    e.executor = ThreadPoolExecutor(max_workers=2)
+    try:
+        applied = register_test_kind(e)
+        e.pose("help", "emma", OPTIONS, [])
+        for _ in range(5):
+            e.step()
+            if applied:
+                break
+        failed = [ev for ev in e.events if ev.type == "dilemma_failed"]
+        assert applied and len(failed) == 1 and failed[0].success is False
+        assert failed[0].actor == "emma"
+        assert "dilemma_failed" in NOT_REMEMBERED
+    finally:
+        e.close()

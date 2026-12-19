@@ -66,6 +66,9 @@ NEARBY_TILES = 3
 CONVERSATION_LENGTH = 10
 
 
+POSE_FIELDS = {"subject", "group", "amount", "about_event"}
+
+
 class VillageEngine:
     def __init__(
         self,
@@ -176,6 +179,11 @@ class VillageEngine:
     ) -> Dilemma:
         """Offer a villager a choice, answered before their next decision."""
         v = self.village
+        unknown = set(fields) - POSE_FIELDS
+        if unknown:
+            raise ValueError(
+                f"pose() does not accept {sorted(unknown)}; allowed: {sorted(POSE_FIELDS)}"
+            )
         if self.rules_version < 4:
             raise ValueError(f"dilemmas need rules version 4 (running {self.rules_version})")
         if d_kind not in self._resolve:
@@ -185,6 +193,8 @@ class VillageEngine:
         ids = [o.id for o in options]
         if not 2 <= len(ids) <= 4 or len(set(ids)) != len(ids):
             raise ValueError("a dilemma needs 2 to 4 options with distinct ids")
+        if not any(o.weight > 0 for o in options):
+            raise ValueError("a dilemma needs at least one option with a positive weight")
         d = Dilemma(
             id=v.next_dilemma_id,
             kind=d_kind,
@@ -616,6 +626,14 @@ class VillageEngine:
             try:
                 option, reason = future.result()
             except Exception as err:  # a failed answer must never corrupt the world
+                self._log(
+                    "dilemma_failed",
+                    c.id,
+                    f"{c.name} couldn't answer a choice: {err}",
+                    success=False,
+                    dilemma_id=d.id,
+                    dilemma=d.kind,
+                )
                 option, reason = scripted_answer(d), f"fallback: {err}"
             age = self.village.tick - asked_at
             stale = None

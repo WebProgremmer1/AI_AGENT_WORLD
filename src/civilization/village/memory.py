@@ -51,6 +51,7 @@ NOT_REMEMBERED = {
     "dilemma_posed",
     "dilemma_answered",
     "dilemma_expired",
+    "dilemma_failed",
     "wait_started",
     "move_started",
     "arrived",
