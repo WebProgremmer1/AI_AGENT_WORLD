@@ -139,14 +139,17 @@ everything below is gated by `engine.rules_version >= 4`.
   The theft is a hidden event (`food_stolen`): the player sees it, villagers do not.
 - **Justice.** A witness who saw the act may tell the leader, stay silent or confront
   the thief. A leader with a suspect (a report, their own sight, or someone whose
-  request they refused within two days) accuses; the accused admits or denies; the
-  leader rules (forgive, repay, bar for three days, expel, no action). A leader never
+  request they refused within two days) accuses; the accused admits or denies (going by
+  their own memory: a villager who did not take the food denies it); the leader rules (forgive, repay, bar for three days, expel, no action). A leader never
   rules on themselves: that complaint is logged as `complaint_unheard`. The ruling is
   announced to everyone (`ruling_announced`).
 - **Changing sides.** A harsh ruling (bar, expel, repay), or a request for help to
   another group's leader, can lead that leader to invite the villager (with a gift of
   food or without). The invitee accepts or declines. Joining is public
-  (`changed_sides`); a repayment owed to the old leader survives the move.
+  (`changed_sides`); a repayment owed to the old leader survives the move, and is paid
+  to that leader directly if the group's store no longer exists. A leader of a group
+  with other members is never invited, and nobody is asked to join again within three
+  days of changing sides.
 
 ### Dilemmas
 
@@ -169,8 +172,13 @@ Kinds: `help`, `theft`, `report`, `response`, `ruling`, `recruit`, `join`.
 - Reports arrive as messages and are kept as reported statements, not facts.
 - Rulings and side switches are public claims: everyone learns what was decided, not
   whether the theft happened.
-- `/api/events` omits hidden events; `/api/groups` and `/api/citizens/{id}` show groups
-  and each villager's own knowledge.
+- LLM villagers are told their group (name, leader, store, ration, whether they are
+  barred), their open help requests, who refused them lately and the help limits. Their
+  observation shows a narrow view of their group, without the leader's case notes.
+- `/api/events` includes hidden events with `hidden: true`: the theft (`food_stolen`) and
+  the engine's dilemma bookkeeping (`dilemma_posed`, `dilemma_answered`,
+  `dilemma_expired`, `dilemma_failed`). `/api/groups` shows each group's last ten events
+  (also flagged `hidden`), and `/api/citizens/{id}` each villager's own knowledge.
 
 ### Version 4 and older recordings
 
@@ -178,7 +186,9 @@ The version 3 reference ledger (`GOLDEN_SHA`) still runs with `rules_version = 3
 unchanged. A second ledger, `GOLDEN_SHA_V4`, freezes the three-villager 480-tick run
 under version 4. Comparisons record their rules version; older recordings replay under
 the rules they were made with, and the version 4 fields are stripped before comparing.
-An older live save loads under version 4 with default traits and no groups.
+An older live save loads under version 4 with default traits and no groups: its
+villagers gain help-asking (and the help, recruit and join choices that follow from
+it), but there are no stores to draw from, deposit in or steal from.
 
 ### Scripted weights
 
@@ -188,14 +198,16 @@ needed scarcity, not different weights. In ordinary runs food is plentiful and n
 theft happens; under scarcity the existing weights produce the whole chain.
 
 The story test (`tests/test_village_story.py`) uses the five-villager village: two
-overlapping severe droughts and winter from tick 1 for ten days; Oliver (lowest
-honesty, no group) starts with no food at hunger `hungry_at`; Emma's Table starts with
-an empty store and Sophie's Hearth with 8 food. With both stores empty nobody has
-anything to steal; with Emma's store stocked Oliver steals there unseen before any
-leader has a reason to suspect him. With only Sophie's Hearth stocked, any stock from 2
-to 30 gives the same story: Arthur refuses Oliver (tick 7); Oliver, refused again by
-Sophie and others, takes food from Sophie's Hearth (tick 137); Henry sees it and stays
-silent; Sophie discovers the loss and accuses Oliver on motive (she had refused him);
-he denies; she bars him (tick 161); he later accepts Sophie's invitation and changes
-sides (tick 177), steals again while barred, is expelled (tick 204), and Emma invites
-him to Emma's Table, which he accepts (tick 209).
+overlapping severe droughts and winter from tick 1 for ten days, run for twelve days;
+Oliver (lowest honesty, no group) starts with no food at hunger `hungry_at`; Emma's Table
+starts with 3 food in its store and Sophie's Hearth with 16. Help is scarce (one request
+a day, never to someone who refused within two days), so the stores are what is left to
+take from. The current chain: Arthur refuses Oliver and Oliver takes food from Emma's
+Table unseen (tick 7); Emma notices it missing (tick 27) but has no suspect; she invites
+Oliver to her group and he joins (tick 46). Later he takes food from Sophie's Hearth
+(tick 257); Henry sees it and stays silent. Sophie invites him and he changes sides
+(tick 330). He steals from Sophie's Hearth again (tick 460); Emma sees it and tells
+Sophie, who accuses him on the report; he denies; she orders him to repay (tick 463);
+Emma invites him back with a gift and he changes sides to Emma's Table (tick 470). In
+the twelve days: 18 help requests, 11 refusals, 3 thefts, 1 ruling, 1 denial, no
+admission, 3 side changes.

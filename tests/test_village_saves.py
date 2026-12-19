@@ -277,22 +277,42 @@ def test_a_malformed_save_does_not_break_the_listing(tmp_path):
 
 
 def test_old_live_save_runs_under_v4(tmp_path):
+    """A save from before rules version 4 has no groups, dilemmas or help requests. It
+    loads with no groups (no stores to draw from or steal from) and runs under the
+    current rules: villagers may still ask each other for help."""
     engine = played(1)
     write_save(engine, tmp_path, "old")
     data = read_save(tmp_path, "old")
-    for citizen in data["village"]["citizens"].values():
+    village = data["village"]
+    for key in ("groups", "dilemmas", "help_requests", "next_dilemma_id", "next_help_id"):
+        village.pop(key)
+    for citizen in village["citizens"].values():
+        for key in ("group", "drawn_today", "theft_day"):
+            citizen.pop(key)
         for trait in ("greed", "honesty", "loyalty", "fairness"):
-            citizen["traits"].pop(trait, None)
+            citizen["traits"].pop(trait)
+    for message in village["messages"]:
+        message.pop("report", None)
+    for contract in village["contracts"].values():
+        contract.pop("store", None)
     fresh, _ = build_village("mock", "three_citizens")
     restore_engine(fresh, data)
     assert fresh.rules_version == 4
+    assert fresh.village.groups == {}
+    assert all(c.group is None for c in fresh.village.citizens.values())
     for citizen in fresh.village.citizens.values():
         t = citizen.traits
         assert (t.greed, t.honesty, t.loyalty, t.fairness) == (0.5,) * 4
     start = fresh.village.tick
-    fresh.run(40)
-    assert fresh.village.tick == start + 40
-    assert not [e for e in fresh.events if e.type.startswith("dilemma")]
+    for _ in range(2):
+        fresh.schedule_event(EventRequest(type="drought", severity="severe", duration_days=8))
+    fresh.run(8 * TPD)
+    assert fresh.village.tick == start + 8 * TPD
+    assert any(e.type == "help_requested" for e in fresh.events)  # hungry villagers ask
+    assert fresh.village.groups == {}
+    store_events = {"food_deposited", "ration_drawn", "food_stolen", "accused", "changed_sides"}
+    assert not [e for e in fresh.events if e.type in store_events]
+    assert not [d for d in fresh.village.dilemmas if d.kind in ("theft", "recruit", "join")]
 
 
 def test_strip_newer_fields_drops_only_newer_keys():
