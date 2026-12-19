@@ -20,7 +20,7 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, contracts, groups, justice
+from civilization.village import community, contracts, groups, justice, sides
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
@@ -117,6 +117,8 @@ class VillageEngine:
             lambda d, option: groups.theft_apply(self, d, option),
         )
         for kind, valid, resolve in (
+            ("recruit", sides.recruit_valid, sides.recruit_apply),
+            ("join", sides.join_valid, sides.join_apply),
             ("report", justice.report_valid, justice.report_apply),
             ("response", justice.response_valid, justice.response_apply),
             ("ruling", justice.ruling_valid, justice.ruling_apply),
@@ -1363,6 +1365,8 @@ class VillageEngine:
         """Every logged event passes through here once: relationships (and memory) update."""
         self.relationships.apply_event(event, self.village)
         self.memory.record_event(event, self.village)
+        if event.type == "ruling_announced" and self.rules_version >= 4:
+            sides.after_ruling(self, event)
 
 
 def default_engine(village: Village | None = None) -> VillageEngine:

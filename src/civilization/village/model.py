@@ -408,6 +408,13 @@ class Village(BaseModel):
             for member in g.members:
                 if member not in self.citizens:
                     raise ValueError(f"group {gid}: unknown member {member!r}")
+                if self.citizens[member].group != gid:
+                    raise ValueError(f"group {gid}: member {member!r} lists another group")
+        for c in self.citizens.values():
+            if c.group is not None and (
+                c.group not in self.groups or c.id not in self.groups[c.group].members
+            ):
+                raise ValueError(f"{c.id}: group {c.group!r} does not list them as a member")
         for k, deal in self.contracts.items():
             if (
                 k != deal.id

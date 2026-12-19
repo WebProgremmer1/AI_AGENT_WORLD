@@ -232,6 +232,7 @@ def _ruled(ruling, thief="oliver", response="admit"):
     policies = {thief: Fixed(theft="take", response=response), "emma": Fixed(ruling=ruling)}
     witness = "henry" if thief == "arthur" else "arthur"
     policies[witness] = Fixed(report="tell_leader")
+    policies["sophie"] = Fixed(recruit="ignore")  # a rival's invitation is not under test here
     e = village(thief=thief, **policies)
     put(e, witness, 1, 1)
     e.run(8)

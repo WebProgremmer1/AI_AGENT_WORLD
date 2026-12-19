@@ -83,6 +83,7 @@ PUBLIC = {
     "workshop_repaired",
     "sharing_custom",
     "ruling_announced",  # a claim everyone hears; the theft itself stays hidden
+    "changed_sides",  # everyone learns that it happened, not why
 }
 JUSTICE = {"accused", "admitted", "denied", "ruling_announced", "complaint_unheard"}
 

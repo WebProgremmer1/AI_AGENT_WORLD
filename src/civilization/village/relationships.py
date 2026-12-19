@@ -124,6 +124,24 @@ class RelationshipBook(BaseModel):
                 leader = village.citizens[event.actor].name
                 verb = "forgave me" if delta > 0 else "punished me"
                 planned.append((event.target, event.actor, "trust", delta, f"{leader} {verb}"))
+        elif event.type == "changed_sides" and event.actor:
+            leaver = village.citizens[event.actor]
+            fair = set(str(event.data.get("fair", "")).split(","))
+            for m in str(event.data.get("former", "")).split(","):
+                if m not in village.citizens:
+                    continue
+                if m in fair:
+                    old = str(event.data.get("old_leader", ""))
+                    if old in village.citizens and old != m:
+                        reason = f"{village.citizens[old].name}'s ruling drove {leaver.name} out"
+                        planned.append((m, old, "trust", -3, reason))
+                    continue
+                loyalty = village.citizens[m].traits.loyalty
+                reason = f"{leaver.name} left our group"
+                if round(6 * loyalty):
+                    planned.append((m, leaver.id, "trust", -round(6 * loyalty), reason))
+                if round(4 * loyalty):
+                    planned.append((m, leaver.id, "affinity", -round(4 * loyalty), reason))
         elif event.type in ("contract_kept", "contract_broken") and event.actor and event.target:
             contract = village.contracts.get(str(event.data.get("contract_id")))
             if contract and contract.outcome_event == event.id:
