@@ -30,7 +30,8 @@ function createVillageView(canvas, inspect) {
   let types=new Set(),effectKey;
   function build(s) {
     const winter=types.has('winter'), dry=types.has('drought'), storm=types.has('storm');
-    scene.background.set(storm?0x8c9fae:winter?0xd6e8f3:dry?0xffdda1:0xbdd9d3);
+    scene.background.set(winter?0xd6e8f3:dry?0xffdda1:0xbdd9d3);
+    if(storm)scene.background.lerp(new T.Color(0x8c9fae),.68);
     sun.color.set(storm?0xc4d6df:winter?0xe3eeff:dry?0xffc56d:0xffdfaa);
     if(terrain)scene.remove(terrain);
     terrain=new T.Group();scene.add(terrain);

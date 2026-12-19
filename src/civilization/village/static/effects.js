@@ -7,7 +7,8 @@ function createVillageEffects(T, scene) {
     stalk:new T.CylinderGeometry(.4,.4,1,7), crown:new T.ConeGeometry(.65,1,7)};
   const mats = new Map();
   const batches = new Map();
-  let drops, weather, width, depth;
+  const precipitation = new Map();
+  let width, depth;
   function batch(name, shape, color, positions) {
     if (!positions.length) return;
     if (!mats.has(color)) mats.set(color,new T.MeshStandardMaterial({color,flatShading:true}));
@@ -20,16 +21,27 @@ function createVillageEffects(T, scene) {
     layer.add(m); batches.set(name,m); return m;
   }
   function rebuild(s,types) {
-    for(const m of batches.values()){layer.remove(m);m.dispose();}
-    batches.clear();width=s.width;depth=s.height;
-    weather=types.has('storm')?'rain':types.has('winter')?'snow':'';
-    const random=i=>{const v=Math.sin(i*78.233+4.19)*43758.5453;return v-Math.floor(v);};
-    drops=undefined;
-    if(weather){
-      drops=batch('precipitation',weather==='snow'?'flake':'block',weather==='snow'?0xffffff:0x9fcbdc,
-        Array.from({length:Math.ceil(width*depth*.85)},()=>[0,0,0,1,1,1]));
-      drops.frustumCulled=false;
+    for(const [name,m] of batches){
+      if(precipitation.has(name))continue;
+      layer.remove(m);m.dispose();batches.delete(name);
     }
+    const resized=width!==s.width || depth!==s.height;
+    width=s.width;depth=s.height;
+    for(const [event,name,shape,color] of [
+      ['winter','snow','flake',0xffffff],['storm','rain','block',0x9fcbdc]
+    ]){
+      if(precipitation.has(name) && (resized || !types.has(event))){
+        const old=precipitation.get(name);
+        layer.remove(old);old.dispose();precipitation.delete(name);batches.delete(name);
+      }
+      if(types.has(event) && !precipitation.has(name)){
+        const count=Math.ceil(width*depth*.85);
+        const particles=batch(name,shape,color,Array.from({length:count},()=>[0,0,0,1,1,1]));
+        particles.frustumCulled=false;
+        precipitation.set(name,particles);
+      }
+    }
+    const random=i=>{const v=Math.sin(i*78.233+4.19)*43758.5453;return v-Math.floor(v);};
     if(types.has('drought')){
       const radius=s.active_events.find(e=>e.type==='drought')?.parameters.food_yield_multiplier<.5?1.1:.78;
       batch('sun','flake',0xffd448,[[width*.72,5.4,-1,radius,radius,radius]]);
@@ -70,16 +82,19 @@ function createVillageEffects(T, scene) {
     }
   }
   function animate(now) {
-    if(!drops)return;
-    const snow=weather==='snow', t=now*.001;
-    for(let i=0;i<drops.count;i++){
-      const h=6-((i*.637+t*(snow?.85:4.6))%6);
-      dummy.position.set((i*7.791)%width-.5+Math.sin(i+t)*.14,h,(i*4.371)%depth-.5);
-      dummy.rotation.set(0,0,snow?0:-.17);
-      dummy.scale.setScalar(snow?.055:.023);if(!snow)dummy.scale.y=.33;
-      dummy.updateMatrix();drops.setMatrixAt(i,dummy.matrix);
+    const t=now*.001;
+    for(const [name,drops] of precipitation){
+      const snow=name==='snow';
+      const offset=snow?0:2.7;
+      for(let i=0;i<drops.count;i++){
+        const h=6-((i*.637+t*(snow?.85:4.6))%6);
+        dummy.position.set((i*7.791+offset)%width-.5+Math.sin(i+t)*.14,h,(i*4.371+offset)%depth-.5);
+        dummy.rotation.set(0,0,snow?0:-.17);
+        dummy.scale.setScalar(snow?.055:.023);if(!snow)dummy.scale.y=.33;
+        dummy.updateMatrix();drops.setMatrixAt(i,dummy.matrix);
+      }
+      drops.instanceMatrix.needsUpdate=true;
     }
-    drops.instanceMatrix.needsUpdate=true;
   }
   return {rebuild,animate};
 }
