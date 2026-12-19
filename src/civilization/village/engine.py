@@ -711,16 +711,20 @@ class VillageEngine:
         valid = self._still_valid.get(d.kind)
         error = stale or (valid(d) if valid else "nothing handles this kind of choice")
         if error is not None:
-            self._log(
-                "dilemma_expired",
-                c.id,
-                f"{c.name}'s choice no longer applies: {error}.",
-                success=False,
-                dilemma_id=d.id,
-                dilemma=d.kind,
-            )
+            self.expire(d, f"{c.name}'s choice no longer applies: {error}.")
             return
         self._resolve[d.kind](d, option)
+
+    def expire(self, d: Dilemma, message: str) -> Event:
+        """Log that a chosen option could not be carried out (nothing else happens)."""
+        return self._log(
+            "dilemma_expired",
+            d.citizen,
+            message,
+            success=False,
+            dilemma_id=d.id,
+            dilemma=d.kind,
+        )
 
     def _observe_for_decision(self, c: Citizen) -> Observation:
         """Observe, attach recalled memories, and mark delivered messages as shown."""

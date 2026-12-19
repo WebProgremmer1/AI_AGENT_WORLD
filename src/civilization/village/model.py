@@ -278,7 +278,7 @@ class Citizen(BaseModel):
     harvested_today: int = 0
     group: str | None = None
     drawn_today: int = 0  # rations drawn from the group store today
-    theft_day: int = -1  # the last day a theft dilemma was posed to this citizen
+    theft_day: int = -1  # the last day this citizen faced (or found no) choice at a store
     # Food left over from work under changed conditions (a drought, winter, harvest or
     # storm), so fractional output adds up instead of being rounded away. Rules version 2
     # kept it in thousandths (food_carry); version 3 keeps it exact (food_remainder).

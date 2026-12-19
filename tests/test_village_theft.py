@@ -373,3 +373,70 @@ def test_scripted_outsider_walks_to_a_store_when_out_of_options():
     e.rules_version = 3
     oliver.theft_day = -1
     assert not e.observe("oliver").stores
+
+
+# --- tightened rules -----------------------------------------------------------------
+
+
+def test_leader_who_witnessed_the_theft_does_not_also_discover_it():
+    e = ten_village(oliver=Answers("take"))
+    put(e, "emma", 1)  # right beside the store door: she saw it
+    e.step()
+    group = e.village.groups["emma_table"]
+    assert group.unseen_losses == []
+    put(e, "emma", 0)
+    e.step()
+    assert "food_missing_noticed" not in types(e)
+    assert [m.details["evidence"] for m in memories_of(e, "emma")] == ["saw_act"]
+
+
+def test_late_theft_answer_rechecks_eligibility():
+    for change in ("fed", "food", "member"):
+        e = v4(oliver=Answers("take"))
+        oliver = hungry(e)
+        group = e.village.groups["emma_table"]
+        group.store_food = 3
+        e._advance(oliver)
+        assert [d.kind for d in e.village.dilemmas] == ["theft"]
+        if change == "fed":
+            oliver.needs.hunger = 0
+        elif change == "food":
+            oliver.inventory["food"] = 2
+        else:
+            group.members.append("oliver")
+            oliver.group = "emma_table"
+        e._decide(oliver)
+        assert "food_stolen" not in types(e), change
+        assert "dilemma_expired" in types(e), change
+        assert group.store_food == 3, change
+
+
+def test_store_with_no_choice_to_offer_is_not_revisited_the_same_day():
+    e = v4()
+    oliver = hungry(e)
+    e.village.groups["emma_table"].store_food = 0  # nothing to take
+    e.village.help_requests.append(
+        HelpRequest(id=1, asker="oliver", helper="arthur", food=1, tick=0)
+    )  # an open request: he may not ask the leader either
+    e.village.pantry = 0
+    e._advance(oliver)
+    assert e.village.dilemmas == []
+    assert oliver.theft_day == e.village.day  # the store had nothing to offer today
+    place(e, "oliver", "market")
+    decision = RoutinePolicy().decide(e.observe("oliver"))
+    assert not (decision.action.type == "move_to" and decision.action.destination_id == "home_emma")
+
+
+def test_expired_dilemmas_share_one_log_helper():
+    e = v4()
+    d = Dilemma(
+        id=7,
+        kind="theft",
+        citizen="oliver",
+        tick=0,
+        options=[Option(id="a", text="a", weight=1), Option(id="b", text="b", weight=1)],
+        context=[],
+    )
+    event = e.expire(d, "Oliver's choice no longer applies.")
+    assert (event.type, event.actor, event.success) == ("dilemma_expired", "oliver", False)
+    assert event.data == {"dilemma_id": 7, "dilemma": "theft"}

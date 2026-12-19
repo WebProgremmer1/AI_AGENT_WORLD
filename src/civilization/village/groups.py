@@ -225,14 +225,7 @@ def help_apply(engine: "VillageEngine", d: Dilemma, option: str) -> None:
     ):
         # The means vanished after the question was asked; the request stays open and
         # will count as refused if nothing else changes.
-        engine._log(
-            "dilemma_expired",
-            helper.id,
-            f"{helper.name} can no longer give that food.",
-            success=False,
-            dilemma_id=d.id,
-            dilemma=d.kind,
-        )
+        engine.expire(d, f"{helper.name} can no longer give that food.")
         return
     if group is not None:
         group.store_food -= req.food
@@ -318,23 +311,28 @@ def witnesses(v: Village, thief: Citizen) -> list[tuple[str, str]]:
     return seen
 
 
+def _tempted(v: Village, c: Citizen, group: Group) -> bool:
+    """Hungry, empty-handed, and not allowed a ration from this store."""
+    return c.needs.hunger >= v.rules.hungry_at and not c.count("food") and not may_draw(v, c, group)
+
+
 def maybe_pose_theft(engine: "VillageEngine", c: Citizen) -> None:
     """Pose the theft dilemma to an idle citizen standing at a store they may not draw
-    from, hungry with no food: at most once a day."""
+    from, hungry with no food: at most once a day. If the store offers no real choice,
+    the day is marked too, so a scripted villager does not walk back to it."""
     v = engine.village
     here = v.building_at(c.tile)
     group = v.store_at(here.id) if here is not None else None
     if (
         group is None
-        or c.needs.hunger < v.rules.hungry_at
-        or c.count("food")
+        or not _tempted(v, c, group)
         or c.theft_day == v.day
         or any(d.citizen == c.id for d in v.dilemmas)
-        or may_draw(v, c, group)
     ):
         return
     options = theft_options(engine, c, group)
     if len(options) < 2:
+        c.theft_day = v.day
         return
     c.theft_day = v.day
     take = any(o.id == "take" for o in options)
@@ -400,9 +398,12 @@ def theft_valid(engine: "VillageEngine", d: Dilemma) -> str | None:
     group = v.groups.get(d.group or "")
     if group is None:
         return "the store no longer exists"
-    here = v.building_at(v.citizens[d.citizen].tile)
+    c = v.citizens[d.citizen]
+    here = v.building_at(c.tile)
     if here is None or here.id != group.store_door:
         return "you are no longer at the store"
+    if not _tempted(v, c, group):
+        return "you are no longer hungry, empty-handed and shut out of the store"
     return None
 
 
@@ -415,27 +416,16 @@ def theft_apply(engine: "VillageEngine", d: Dilemma, option: str) -> None:
     if option == "take":
         amount = min(d.amount, group.store_food)
         if amount < 1:
-            _expired(engine, d, f"{c.name} found the store empty.")
+            engine.expire(d, f"{c.name} found the store empty.")
             return
         steal(engine, c, group, amount)
         return
     leader = group.leader
     ask = AskForHelp(to=leader, food=min(3, v.rules.daily_food))
     if validate_ask(v, c, ask) is not None:
-        _expired(engine, d, f"{c.name} cannot ask {v.citizens[leader].name} for help.")
+        engine.expire(d, f"{c.name} cannot ask {v.citizens[leader].name} for help.")
         return
     ask_for_help(engine, c, ask, "Refused at the store, so I ask its leader.")
-
-
-def _expired(engine: "VillageEngine", d: Dilemma, message: str) -> None:
-    engine._log(
-        "dilemma_expired",
-        d.citizen,
-        message,
-        success=False,
-        dilemma_id=d.id,
-        dilemma=d.kind,
-    )
 
 
 def steal(engine: "VillageEngine", thief: Citizen, group: Group, amount: int) -> None:
@@ -449,9 +439,11 @@ def steal(engine: "VillageEngine", thief: Citizen, group: Group, amount: int) ->
         group=group.id,
         food=amount,
     )
-    if group.leader != thief.id:
+    seen = witnesses(v, thief)
+    # The leader finds out on a later visit, unless they took it or saw it happen.
+    if group.leader != thief.id and group.leader not in {cid for cid, _ in seen}:
         group.unseen_losses.append(event.id)
-    for cid, evidence in witnesses(v, thief):
+    for cid, evidence in seen:
         if evidence == "saw_act":
             text = f"I saw {thief.name} take {amount} food from the {group.name} store."
         else:
