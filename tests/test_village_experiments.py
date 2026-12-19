@@ -132,3 +132,87 @@ def test_citizens_observe_active_events_and_get_a_trigger():
     assert any(r.startswith("conditions changed") for r in reasons)
     snap = e.snapshot()
     assert [ev["type"] for ev in snap["active_events"]] == ["drought"]
+
+
+# --- scripted scarcity reactions (mock policy) ------------------------------------
+
+from test_village_social import side_by_side  # noqa: E402
+
+from civilization.village.actions import ProposeTrade  # noqa: E402
+from civilization.village.factory import build_village  # noqa: E402
+from civilization.village.model import Activity, Items  # noqa: E402
+from civilization.village.policy import RoutinePolicy  # noqa: E402
+
+WOOD_FOR_3_FOOD = ProposeTrade(recipient_id="emma", gives=Items(wood=3), requests=Items(food=3))
+
+
+def busy_for_a_tick(e, cid):
+    """Keep a citizen waiting through tick 1, so it decides when an offer arrives at tick 2."""
+    e.village.citizens[cid].activity = Activity(type="waiting", remaining_ticks=2)
+
+
+def emma_answers(food):
+    e = engine_with(arthur=Scripted(WOOD_FOR_3_FOOD), emma=RoutinePolicy())
+    e.village.citizens["emma"].inventory["food"] = food
+    e.village.citizens["arthur"].inventory["wood"] = 3
+    side_by_side(e)
+    busy_for_a_tick(e, "emma")
+    e.run(2)
+    return e
+
+
+def test_farmer_short_of_food_counters_for_less():
+    e = emma_answers(food=7)
+    (counter,) = events_of(e, "trade_countered")
+    offer = e.village.offers[counter.data["offer_id"]]
+    assert offer.gives == Items(food=1)  # 3 // 2
+    assert offer.requests == Items(wood=3)
+    assert offer.parent_id == "offer-1"
+    assert counter.summary.startswith("(scripted)")
+
+
+def test_farmer_with_plenty_accepts():
+    e = emma_answers(food=20)
+    assert events_of(e, "trade_accepted")
+    assert not events_of(e, "trade_countered")
+
+
+def test_a_counter_offer_is_never_countered_again():
+    counter = ProposeTrade(recipient_id="emma", gives=Items(wood=3), requests=Items(food=3))
+    e = engine_with(arthur=Scripted(counter), emma=RoutinePolicy())
+    e.village.offers.clear()
+    e.village.citizens["emma"].inventory["food"] = 7
+    e.village.citizens["arthur"].inventory["wood"] = 3
+    side_by_side(e)
+    busy_for_a_tick(e, "emma")
+    e.step()
+    e.village.offers["offer-1"].parent_id = "offer-0"  # make Arthur's offer a counter-offer
+    e.step()
+    assert not events_of(e, "trade_countered")
+    assert events_of(e, "trade_accepted")
+
+
+def test_two_expiries_pause_proposals_to_that_partner_for_a_day():
+    e = engine_with(arthur=RoutinePolicy())  # Emma (scripted) never answers
+    arthur = e.village.citizens["arthur"]
+    arthur.inventory.update(food=0, wood=12)
+    tpd = e.village.rules.ticks_per_day
+    e.run(4 * tpd + 2)
+    per_day = [0] * 5
+    for ev in events_of(e, "trade_proposed"):
+        if ev.actor == "arthur" and ev.target == "emma":
+            per_day[ev.tick // tpd] += 1
+    assert per_day[:4] == [1, 1, 0, 1]
+    paused = [ev for ev in e.events if ev.actor == "arthur" and "expire" in ev.summary]
+    assert paused and paused[0].summary.startswith("(scripted)")
+
+
+def test_mock_village_survives_a_mild_drought():
+    engine, _ = build_village("mock")
+    tpd = engine.village.rules.ticks_per_day
+    engine.schedule_event(EventRequest(type="drought", start_tick=tpd, duration_days=2))
+    engine.run(6 * tpd)
+    during = [ev for ev in events_of(engine, "trade_accepted") if ev.tick >= tpd]
+    assert during, "trade continues during and after the drought"
+    assert all(c.needs.hunger < 100 for c in engine.village.citizens.values())
+    assert any(ev.data.get("food") == 1 for ev in events_of(engine, "work_completed"))
