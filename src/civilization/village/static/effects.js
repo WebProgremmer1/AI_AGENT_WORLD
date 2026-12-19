@@ -1,0 +1,79 @@
+// Each batch shares a single draw call. Positions come from the map in the snapshot.
+function createVillageEffects(T, scene) {
+  const layer = new T.Group();
+  scene.add(layer);
+  const dummy = new T.Object3D();
+  const shapes = {flake:new T.IcosahedronGeometry(1,0), block:new T.BoxGeometry(),
+    stalk:new T.CylinderGeometry(.4,.4,1,7), crown:new T.ConeGeometry(.65,1,7)};
+  const mats = new Map();
+  const batches = new Map();
+  let drops, weather, width, depth;
+  function batch(name, shape, color, positions) {
+    if (!positions.length) return;
+    if (!mats.has(color)) mats.set(color,new T.MeshStandardMaterial({color,flatShading:true}));
+    const m = new T.InstancedMesh(shapes[shape],mats.get(color),positions.length);
+    positions.forEach(([x,y,z,w,h,d,angle=0],i)=>{
+      dummy.position.set(x,y,z); dummy.scale.set(w,h,d); dummy.rotation.set(0,angle,0);
+      dummy.updateMatrix(); m.setMatrixAt(i,dummy.matrix);
+    });
+    m.instanceMatrix.needsUpdate=true; m.receiveShadow=true;
+    layer.add(m); batches.set(name,m); return m;
+  }
+  function rebuild(s,types) {
+    for(const m of batches.values()){layer.remove(m);m.dispose();}
+    batches.clear();width=s.width;depth=s.height;
+    weather=types.has('storm')?'rain':types.has('winter')?'snow':'';
+    const random=i=>{const v=Math.sin(i*78.233+4.19)*43758.5453;return v-Math.floor(v);};
+    drops=undefined;
+    if(weather){
+      drops=batch('precipitation',weather==='snow'?'flake':'block',weather==='snow'?0xffffff:0x9fcbdc,
+        Array.from({length:Math.ceil(width*depth*.85)},()=>[0,0,0,1,1,1]));
+      drops.frustumCulled=false;
+    }
+    if(types.has('drought')){
+      const radius=s.active_events.find(e=>e.type==='drought')?.parameters.food_yield_multiplier<.5?1.1:.78;
+      batch('sun','flake',0xffd448,[[width*.72,5.4,-1,radius,radius,radius]]);
+      batch('rays','flake',0xffbd40,Array.from({length:10},(_,i)=>{
+        const a=i*Math.PI/5;return [width*.72+Math.cos(a)*(radius+.36),5.4+Math.sin(a)*(radius+.36),-1,.1,.1,.1];
+      }));
+      batch('dry earth','block',0xa98152,Array.from({length:width*2},(_,i)=>
+        [random(i)*width-.5,.023,random(i+80)*depth-.5,.28,.02,.035,random(i+40)*3]));
+    }
+    if(types.has('storm'))batch('clouds','flake',0x596e80,Array.from({length:14},(_,i)=>
+      [width*(.16+.64*random(i)),4+random(i+20),depth*.1+random(i+90),1.9,.68,1.2]));
+    for(const b of s.buildings){
+      const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
+      if(b.kind==='farm'&&types.has('harvest'))
+        batch(b.id+' harvest','flake',0xf29737,Array.from({length:b.w*b.h},(_,i)=>
+          [b.x+i%b.w,.48,b.y+Math.floor(i/b.w),.3,.31,.3]));
+      if(b.kind==='workshop'&&s.community.storm)
+        batch(b.id+' repairs','block',0xc67b44,[[-.32,0],[.32,0]].map(([dx])=>[x+dx,.48,z+b.h*.45,.16,.96,.15]).concat([[x,.74,z+b.h*.45,.98,.16,.16]]));
+      if(b.kind==='workshop'&&s.community.technologies.length)
+        batch(b.id+' implements','flake',0x72c6d3,[[x-.45,.9,z+b.h*.43,.3,.16,.24],[x-.12,.9,z+b.h*.43,.3,.16,.24]]);
+      if(b.kind==='market'){
+        const sacks=Math.min(12,Math.ceil(s.community.pantry/3));
+        batch('pantry','flake',0xe9be78,Array.from({length:sacks},(_,i)=>
+          [x-.48+(i%4)*.3,.18+Math.floor(i/8)*.25,z+b.h*.4+Math.floor(i%8/4)*.26,.2,.24,.19]));
+        if(s.community.ballot)batch('ballot box','block',0x416888,[[x,.34,z-.7,.6,.68,.48],[x,.76,z-.7,.42,.14,.25]]);
+        if(s.community.sharing_custom)batch('market flags','crown',0xe6b34c,[[-1],[1]].map(([v])=>[x+v*b.w*.29,2.05,z,.32,.4,.32]));
+      }
+      if(b.kind==='home'&&s.community.sheltered)
+        batch(b.id+' firewood','stalk',0x865331,Array.from({length:4},(_,i)=>[x-.48+i*.2,.22,z+b.h*.37,.23,.44,.23]));
+      if(b.kind==='quarry')batch('stone piles','flake',0xc3c9ce,Array.from({length:7},(_,i)=>
+        [x+random(i)-.5,.2,z+random(i+40)-.5,.32,.28,.39]));
+    }
+  }
+  function animate(now) {
+    if(!drops)return;
+    const snow=weather==='snow', t=now*.001;
+    for(let i=0;i<drops.count;i++){
+      const h=6-((i*.637+t*(snow?.85:4.6))%6);
+      dummy.position.set((i*7.791)%width-.5+Math.sin(i+t)*.14,h,(i*4.371)%depth-.5);
+      dummy.rotation.set(0,0,snow?0:-.17);
+      dummy.scale.setScalar(snow?.055:.023);if(!snow)dummy.scale.y=.33;
+      dummy.updateMatrix();drops.setMatrixAt(i,dummy.matrix);
+    }
+    drops.instanceMatrix.needsUpdate=true;
+  }
+  return {rebuild,animate};
+}

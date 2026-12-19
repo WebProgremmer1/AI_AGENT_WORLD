@@ -26,12 +26,17 @@ function createVillageView(canvas, inspect) {
   }
   let terrain, signature, yaw=.45, zoom=1,follow=false,lastFrame,selected;
   const people=new Map(), ray=new T.Raycaster();
+  const effects=createVillageEffects(T,scene);
+  let types=new Set(),effectKey;
   function build(s) {
+    const winter=types.has('winter'), dry=types.has('drought'), storm=types.has('storm');
+    scene.background.set(storm?0x8c9fae:winter?0xd6e8f3:dry?0xffdda1:0xbdd9d3);
+    sun.color.set(storm?0xc4d6df:winter?0xe3eeff:dry?0xffc56d:0xffdfaa);
     if(terrain)scene.remove(terrain);
     terrain=new T.Group();scene.add(terrain);
     const part=(...args)=>mesh(terrain,...args), box=(...args)=>part('box',...args);
     box(0x997147,s.width/2-.5,-.63,s.height/2-.5,s.width,1.12,s.height);
-    box(0xa7be73,s.width/2-.5,-.11,s.height/2-.5,s.width,.22,s.height);
+    box(winter?0xe5eef2:dry?0xc9a363:0xa7be73,s.width/2-.5,-.11,s.height/2-.5,s.width,.22,s.height);
     const market=s.buildings.find(b=>b.kind==='market');
     for(const b of s.buildings){
       const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
@@ -45,13 +50,18 @@ function createVillageView(canvas, inspect) {
           const a=b.x+i%b.w,z1=b.y+Math.floor(i/b.w);
           if(a===b.door[0]&&z1===b.door[1])continue;
           box(0x755438,a,.5,z1,.22,1,.22);
+          if(types.has('wood_shortage') && i%2===0) {
+            terrain.children[terrain.children.length-1].scale.y=.28;
+            terrain.children[terrain.children.length-1].position.y=.14;
+            continue;
+          }
           part('cone',i%2?0x397455:0x498354,a,1.25,z1,1.35,1.95,1.35);
-          part('cone',0x629552,a,1.96,z1,.9,1.35,.9);
+          part('cone',winter?0xf1f6ff:0x629552,a,1.96,z1,.9,1.35,.9);
         }
       }else if(b.kind==='farm'){
         box(0x987144,x,.06,z,b.w-.12,.12,b.h-.12);
         for(let i=0;i<b.w*3;i++) for(let j=0;j<b.h;j++)
-          part('cone',i%3?0xeac054:0xf4d777,b.x-.29+i/3,.35,b.y+j,.29,.63,.69);
+          part('cone',dry?0xab824c:i%3?0xeac054:0xf4d777,b.x-.29+i/3,.35,b.y+j,.29,dry?.25:types.has('harvest')?.94:.63,.69);
       }else if(b.kind==='market'){
         for(const side of [-1,1]){
           const a=x+side*b.w*.29;
@@ -66,19 +76,47 @@ function createVillageView(canvas, inspect) {
         const w=b.w*.74,d=b.h*.71,forge=b.kind==='workshop';
         box(forge?0xa9a094:0xf4d8a2,x,.7,z,w,1.4,d);
         for(const k of [-1,1])box(0x78543d,x+k*(w/2-.06),.69,z+d/2,.11,1.4,.13);
-        const roof=part('roof',forge?0x545e6c:0xb85b41,x,1.64,z,w*1.02,d+.45,1.14);
+        const roof=part('roof',winter?0xf6f9ff:forge?0x545e6c:0xb85b41,x,1.64,z,w*1.02,d+.45,1.14);
         roof.rotation.x=Math.PI/2;
         box(0x754b32,x,.39,z+d/2+.02,.45,.78,.09);
         box(0xffc46a,x+w*.31,.88,z+d/2+.02,.28,.34,.09);
         box(0x716957,x+w*.27,1.82,z-.2,.32,1.4,.36);
-        if(forge)box(0xff9442,x+w*.35,.4,z+d/2+.13,.46,.45,.24);
+        if(forge&&!storm)box(0xff9442,x+w*.35,.4,z+d/2+.13,.46,.45,.24);
       }
     }
     for(const o of s.obstacles){
       const x=o.x+(o.w-1)/2,z=o.y+(o.h-1)/2;
-      if(o.kind==='water')box(0x69b4bf,x,.055,z,o.w,.1,o.h);
+      if(o.kind==='water')box(winter?0xb9deec:0x69b4bf,x,.055,z,o.w,.1,o.h);
       else part('ball',0x929893,x,.25,z,o.w,.83,o.h);
     }
+  }
+  // Display recent ledger outcomes beside the citizen who caused them.
+  const labels = new Map(), notices = new Map();
+  const eventNames = {
+    message_sent:'Message',trade_proposed:'Offer',trade_accepted:'Trade ✓',
+    trade_rejected:'Declined',trade_countered:'Counteroffer',gift_given:'Gift',
+    contract_pending:'Promise',contract_kept:'Kept ✓',contract_broken:'Default',
+    pantry_meal:'Pantry meal',went_hungry:'Hungry',contributed:'Donated',
+    voted:'Voted',trained:'New job',quarried:'Stone',workshop_repaired:'Repaired',
+    arrived_in_village:'Arrived',training_started:'Training'
+  };
+  function signal(events,tick){
+    if(lastFrame && tick<lastFrame.tick)notices.clear();
+    for(const e of events){
+      if(e.actor && eventNames[e.type] && tick-e.tick<=3)
+        notices.set(e.actor,{label:eventNames[e.type],until:e.tick+4});
+    }
+  }
+  function labelMaterial(label){
+    if(!labels.has(label)){
+      const plate=document.createElement('canvas');plate.width=256;plate.height=64;
+      const ctx=plate.getContext('2d');ctx.fillStyle='#244638';ctx.fillRect(0,0,256,64);
+      ctx.fillStyle='#fff3ce';ctx.font='bold 36px system-ui';ctx.textAlign='center';
+      ctx.fillText(label,128,45,244);
+      const map=new T.CanvasTexture(plate);map.colorSpace=T.SRGBColorSpace;
+      labels.set(label,new T.SpriteMaterial({map,transparent:true,depthWrite:false}));
+    }
+    return labels.get(label);
   }
   function citizen(c){
     const root=new T.Group();scene.add(root);
@@ -90,11 +128,24 @@ function createVillageView(canvas, inspect) {
     const arms=[-.235,.235].map(x=>piece('box',c.color,x,.52,0,.12,.29,.14));
     const ring=new T.Mesh(new T.RingGeometry(.31,.39,24),new T.MeshBasicMaterial({color:0xffcf49,side:T.DoubleSide}));
     ring.rotation.x=-Math.PI/2;ring.position.y=.035;root.add(ring);
-    root.userData.id=c.id;return {root,legs,arms,ring};
+    if(c.id.startsWith('arrival-')){
+      // A traveller carries their starting supplies in a pack.
+      const bag=(x,y,size,color)=>piece('box',color,x,y,-.2,size,size,.2);
+      bag(0,.52,.28,0x885e42);
+      if(c.name.startsWith('Morgan')){
+        bag(-.19,.45,.19,0xb78548);bag(.19,.45,.19,0xb78548);
+      }
+    }
+    const prop=new T.Group();arms[1].add(prop);
+    root.userData.id=c.id;return {root,legs,arms,ring,prop};
   }
   function draw(s,pos,id,now){
     selected=id; lastFrame=s;
-    const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles]);
+    types=new Set((s.active_events||[]).map(e=>e.type));
+    const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types]]);
+    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3))]);
+    if(currentEffects!==effectKey){effects.rebuild(s,types);effectKey=currentEffects;}
+    effects.animate(now);
     if(signature!==key){signature=key;build(s);}
     const groups=new Map();
     for(const c of s.citizens){
@@ -116,6 +167,25 @@ function createVillageView(canvas, inspect) {
       const swing=Math.sin(now*.009+c.name.length);
       p.legs.forEach((leg,i)=>leg.rotation.x=c.activity==='moving'?swing*(i?-.52:.52):0);
       p.arms.forEach((arm,i)=>arm.rotation.x=c.activity==='working'?-.7+swing*.65:c.activity==='moving'?swing*(i?.35:-.35):0);
+      if(p.job!==c.occupation){
+        p.prop.clear();p.job=c.occupation;
+        const tool=(shape,color,x,y,z,w,h,d)=>mesh(p.prop,shape,color,x,y,z,w,h,d);
+        if(['lumberjack','toolmaker','builder','farmer'].includes(p.job)){
+          tool('box',0x805339,0,.05,.16,.055,.08,.54);
+          tool('box',p.job==='farmer'?0xc89949:0x8d9caa,0,.08,.39,
+            p.job==='lumberjack'?.27:.19,.15,.10);
+        } else tool('ball',p.job==='merchant'?0xa26741:0xc2a15b,0,-.12,.12,.31,.25,.22);
+      }
+      p.root.rotation.z=c.activity==='resting'?.72:0;
+      p.prop.rotation.x=c.activity==='training'?Math.sin(now*.006)*.6:0;
+      const notice=notices.get(c.id);
+      if(notice && s.tick<=notice.until){
+        if(!p.badge){
+          p.badge=new T.Sprite(labelMaterial(notice.label));
+          p.badge.position.y=1.53;p.badge.scale.set(1.36,.34,1);p.root.add(p.badge);
+        }
+        p.badge.material=labelMaterial(notice.label);p.badge.visible=true;
+      } else if(p.badge)p.badge.visible=false;
       p.ring.visible=c.id===id;
     }
     const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
@@ -139,7 +209,11 @@ function createVillageView(canvas, inspect) {
     const rect=canvas.getBoundingClientRect();
     ray.setFromCamera({x:(e.clientX-rect.left)/rect.width*2-1,y:1-2*(e.clientY-rect.top)/rect.height},camera);
     const hit=ray.intersectObjects([...people.values()].map(p=>p.root),true)[0];
-    if(hit)inspect(hit.object.parent.userData.id);
+    if(hit){
+      let owner=hit.object;
+      while(owner&&!owner.userData.id)owner=owner.parent;
+      if(owner)inspect(owner.userData.id);
+    }
   };
-  return {draw,command};
+  return {draw,command,signal};
 }

@@ -674,6 +674,7 @@ async function refresh() {
       const { events } = await api(`/api/events?since=${state.lastEventId}`);
       if (events.length) {
         state.lastEventId = events[events.length - 1].id;
+        worldView?.signal(events,snap.tick);
         addToFeed(events, snap);
       }
       state.snap = snap;
