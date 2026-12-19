@@ -89,8 +89,10 @@ def write_save(engine: "VillageEngine", directory: Path, name: str) -> Path:
     path = Path(directory) / f"{check_name(name)}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(engine_state(engine)))
+    state = engine_state(engine)
+    tmp.write_text(json.dumps(state))
     tmp.replace(path)  # never leave a half-written save behind
+    _write_meta(path, _summary(path.stem, state))
     return path
 
 
@@ -101,25 +103,67 @@ def read_save(directory: Path, name: str) -> dict:
     return json.loads(path.read_text())
 
 
+# A small summary beside each save, so listing never parses saves of several megabytes.
+# It records the save's size and modification time and is trusted only while both still
+# match. Otherwise (older saves, comparison branches, files copied by hand) the save is
+# read once and the summary is rewritten. Losing the folder only costs one slow listing.
+META_DIR = ".meta"
+
+
+def _summary(name: str, data: dict) -> dict:
+    village = data["village"]
+    tpd = village.get("rules", {}).get("ticks_per_day", 40)
+    return {
+        "name": name,
+        "tick": village["tick"],
+        "day": village["tick"] // tpd,
+        "ticks_per_day": tpd,
+        "saved_at": data.get("saved_at", ""),
+        "policy_mode": data.get("policy_mode", ""),
+    }
+
+
+def _meta_path(save: Path) -> Path:
+    return save.parent / META_DIR / save.name
+
+
+def _write_meta(save: Path, summary: dict) -> None:
+    """Best effort: a missing or failed summary only makes the next listing slower."""
+    try:
+        stat = save.stat()
+        meta = _meta_path(save)
+        meta.parent.mkdir(exist_ok=True)
+        tmp = meta.with_suffix(".json.tmp")
+        tmp.write_text(
+            json.dumps({"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "summary": summary})
+        )
+        tmp.replace(meta)
+    except OSError:
+        pass
+
+
+def _cached_summary(save: Path) -> dict | None:
+    try:
+        stat = save.stat()
+        meta = json.loads(_meta_path(save).read_text())
+        if meta["size"] == stat.st_size and meta["mtime_ns"] == stat.st_mtime_ns:
+            return meta["summary"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def list_saves(directory: Path) -> list[dict]:
     saves = []
     for path in sorted(Path(directory).glob("*.json")):
         if not SAVE_NAME.fullmatch(path.stem):
             continue
-        try:
-            data = json.loads(path.read_text())
-            village = data["village"]
-            tpd = village.get("rules", {}).get("ticks_per_day", 40)
-            saves.append(
-                {
-                    "name": path.stem,
-                    "tick": village["tick"],
-                    "day": village["tick"] // tpd,
-                    "ticks_per_day": tpd,
-                    "saved_at": data.get("saved_at", ""),
-                    "policy_mode": data.get("policy_mode", ""),
-                }
-            )
-        except (OSError, ValueError, KeyError, TypeError):
-            continue  # an unreadable file isn't offered for loading
+        summary = _cached_summary(path)
+        if summary is None:
+            try:
+                summary = _summary(path.stem, json.loads(path.read_text()))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # an unreadable file isn't offered for loading
+            _write_meta(path, summary)
+        saves.append(summary)
     return saves

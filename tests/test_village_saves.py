@@ -1,6 +1,8 @@
 """Spec milestone 3: save and load the complete village (spec §9, §13, §16)."""
 
 import json
+import os
+import shutil
 
 import pytest
 from fastapi.testclient import TestClient
@@ -166,3 +168,53 @@ def test_invalid_movement_does_not_replace_live_world(tmp_path, path):
         assert client.post("/api/load", json={"name": "bad"}).status_code == 422
         assert client.get("/api/snapshot").json() == before
         assert client.post("/api/step").status_code == 200
+
+
+# --- listing saves from small metadata files ---------------------------------------
+
+
+def test_save_writes_metadata_and_listing_uses_it(tmp_path):
+    path = write_save(played(1), tmp_path, "first")
+    meta = tmp_path / ".meta" / "first.json"
+    assert meta.is_file() and meta.stat().st_size < 1000
+    # Same size and timestamp, different contents: only the metadata can supply the answer.
+    stat = path.stat()
+    path.write_text("x" * stat.st_size)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    (listed,) = list_saves(tmp_path)
+    assert listed["name"] == "first" and listed["tick"] == TPD and listed["day"] == 1
+
+
+def test_save_without_metadata_is_listed_and_gets_metadata(tmp_path):
+    write_save(played(1), tmp_path, "old")
+    shutil.rmtree(tmp_path / ".meta")  # as for saves made before metadata or by comparisons
+    (listed,) = list_saves(tmp_path)
+    assert listed["name"] == "old" and listed["tick"] == TPD
+    assert (tmp_path / ".meta" / "old.json").is_file()
+
+
+def test_stale_metadata_is_ignored(tmp_path):
+    write_save(played(1), tmp_path, "slot")
+    later = tmp_path / "later"
+    write_save(played(2), later, "slot")
+    shutil.copy(later / "slot.json", tmp_path / "slot.json")  # replaced behind write_save's back
+    (listed,) = list_saves(tmp_path)
+    assert listed["tick"] == 2 * TPD
+
+
+def test_metadata_never_lists_a_missing_or_unreadable_save(tmp_path):
+    write_save(played(1), tmp_path, "gone")
+    (tmp_path / "gone.json").unlink()
+    (tmp_path / "broken.json").write_text("{not json")
+    assert list_saves(tmp_path) == []
+
+
+def test_comparison_saves_are_listed(tmp_path):
+    from civilization.village.branches import Comparison, compare
+
+    write_save(played(1), tmp_path, "src")
+    compare(
+        tmp_path,
+        Comparison(source="src", prefix="cmp", days=1, event=EventRequest(type="drought")),
+    )
+    assert [s["name"] for s in list_saves(tmp_path)] == ["cmp-base", "cmp-event", "src"]
