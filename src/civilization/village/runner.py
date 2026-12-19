@@ -9,15 +9,18 @@ from collections.abc import Callable
 
 from civilization.village.engine import VillageEngine
 from civilization.village.events import Event
+from civilization.village.model import Village
 
 MIN_SPEED = 0.5  # ticks per second
 MAX_SPEED = 20.0
 
 
 class VillageRunner:
-    def __init__(self, engine_factory: Callable[[], VillageEngine], speed: float = 4.0) -> None:
+    def __init__(
+        self, engine_factory: Callable[[Village | None], VillageEngine], speed: float = 4.0
+    ) -> None:
         self.engine_factory = engine_factory
-        self.engine = engine_factory()
+        self.engine = engine_factory(None)
         self.speed = speed
         self.playing = False
         self.lock = threading.Lock()
@@ -49,7 +52,7 @@ class VillageRunner:
         self.pause()
         with self.lock:
             self.engine.close()
-            self.engine = self.engine_factory()
+            self.engine = self.engine_factory(None)
 
     def load(self, data: dict) -> None:
         """Pause and replace the engine with one restored from a save. Raises ValueError."""
@@ -57,7 +60,8 @@ class VillageRunner:
 
         self.pause()
         with self.lock:
-            fresh = self.engine_factory()
+            # Built from the save's own village, so an older save with fewer citizens fits.
+            fresh = self.engine_factory(Village.model_validate(data["village"]))
             try:
                 restore_engine(fresh, data)
             except Exception:

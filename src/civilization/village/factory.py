@@ -5,19 +5,20 @@ from pathlib import Path
 
 from civilization.llm.budget import CallBudget
 from civilization.village.engine import VillageEngine
-from civilization.village.model import load_village
+from civilization.village.model import Village, load_village
 from civilization.village.orchestrator import TriggeredPolicy
 from civilization.village.policy import Policy, RoutinePolicy
 
 
 def build_village(
     policy: str = "mock",
-    village_path: str | Path | None = None,
+    village: str | Path | Village | None = None,
     background_decisions: bool = True,
 ) -> tuple[VillageEngine, CallBudget | None]:
     """`background_decisions` runs LLM calls in threads so ticks (and the page) never wait
     on the model. Turn it off for terminal runs, where each tick simply waits."""
-    village = load_village(village_path)
+    if not isinstance(village, Village):
+        village = load_village(village)
     if policy == "mock":
         policies: dict[str, Policy] = {cid: RoutinePolicy() for cid in village.citizens}
         return VillageEngine(village, policies), None

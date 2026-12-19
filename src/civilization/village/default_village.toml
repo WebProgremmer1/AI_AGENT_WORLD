@@ -7,6 +7,26 @@ height = 10
 
 [rules]
 
+[jobs.farmer]
+workplace = "farm"
+product = "food"
+amount = 3
+tool_helps = true
+
+[jobs.lumberjack]
+workplace = "forest"
+product = "wood"
+amount = 3
+tool_helps = true
+draws_from_forest = true
+
+[jobs.toolmaker]
+workplace = "workshop"
+product = "tools"
+amount = 1
+inputs = { wood = 2 }
+hunger_halves = false
+
 [[buildings]]
 id = "forest"
 name = "Forest"
@@ -78,6 +98,16 @@ w = 2
 h = 2
 door = [7, 7]
 
+[[buildings]]
+id = "home_shared"
+name = "Sophie and Henry's house"
+kind = "home"
+x = 8
+y = 8
+w = 2
+h = 2
+door = [8, 8]
+
 [[obstacles]]
 kind = "water"
 x = 11
@@ -130,3 +160,27 @@ long_term_goal = "Accumulate resources and become the most successful producer a
 current_goal = "Turn my wood into tools."
 inventory = { food = 3, wood = 2 }
 traits = { generosity = 0.25, sociability = 0.5, ambition = 0.9, risk_tolerance = 0.6, curiosity = 0.55 }
+
+[[citizens]]
+id = "sophie"
+name = "Sophie"
+occupation = "farmer"
+home = "home_shared"
+color = "#9b5de5"
+personality = "Curious, creative, always looking for better methods"
+long_term_goal = "Discover more efficient ways of working and share what works."
+current_goal = "Learn how the farm and the village trade work."
+inventory = { food = 3, tools = 1 }
+traits = { generosity = 0.55, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.6, curiosity = 0.9 }
+
+[[citizens]]
+id = "henry"
+name = "Henry"
+occupation = "lumberjack"
+home = "home_shared"
+color = "#f4a259"
+personality = "Cautious, hard-working, loyal"
+long_term_goal = "Keep my household secure and stand by those who treat me fairly."
+current_goal = "Gather wood and keep a small reserve."
+inventory = { food = 3, wood = 1 }
+traits = { generosity = 0.5, sociability = 0.4, ambition = 0.4, risk_tolerance = 0.25, curiosity = 0.35 }

@@ -131,6 +131,11 @@ def main(argv: list[str] | None = None) -> int:
         default="mock",
         help="mock: deterministic rules (free); llm: citizens decide with Claude (uses the API)",
     )
+    village_parser.add_argument(
+        "--village",
+        default="default",
+        help="a bundled village name or a path to a village file (a --load save brings its own)",
+    )
     village_parser.add_argument("--load", help="start from this save in the saves/ folder")
 
     args = parser.parse_args(argv)
@@ -168,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         store = RunStore(args.db) if args.db else None
         uvicorn.run(create_app(store), host=args.host, port=args.port)
     elif args.command == "village":
-        run_village(args.host, args.port, args.ticks, args.policy, args.load)
+        run_village(args.host, args.port, args.ticks, args.policy, args.load, village=args.village)
     return 0
 
 
@@ -179,13 +184,20 @@ def run_village(
     policy: str = "mock",
     load: str | None = None,
     saves_dir: Path = Path("saves"),
+    village: str | Path | None = None,
 ) -> None:
     from civilization.village.factory import build_village
+    from civilization.village.model import Village
     from civilization.village.saves import read_save, restore_engine
 
     save = read_save(saves_dir, load) if load else None
     if ticks is not None:
-        engine, budget = build_village(policy, background_decisions=False)
+        # With a save, its own village wins: the engine is built from it.
+        engine, budget = build_village(
+            policy,
+            Village.model_validate(save["village"]) if save is not None else village,
+            background_decisions=False,
+        )
         if save is not None:
             restore_engine(engine, save)
         per_day = engine.village.rules.ticks_per_day
@@ -211,7 +223,9 @@ def run_village(
 
     from civilization.village.api import create_village_app
 
-    app = create_village_app(lambda: build_village(policy)[0], saves_dir=saves_dir)
+    app = create_village_app(
+        lambda v: build_village(policy, v if v is not None else village)[0], saves_dir=saves_dir
+    )
     if save is not None:
         app.state.runner.load(save)
     print(f"Village running at http://{host}:{port} ({policy} policy)")

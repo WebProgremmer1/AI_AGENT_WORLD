@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
+from civilization.village.model import Village
 from civilization.village.runner import VillageRunner
 from civilization.village.saves import list_saves, read_save, write_save
 from civilization.village.world_events import EventRequest
@@ -29,7 +30,7 @@ class SaveRequest(BaseModel):
 
 
 def create_village_app(
-    engine_factory: Callable[[], VillageEngine] = default_engine,
+    engine_factory: Callable[[Village | None], VillageEngine] = default_engine,
     speed: float = 4.0,
     saves_dir: Path | None = None,
 ) -> FastAPI:
