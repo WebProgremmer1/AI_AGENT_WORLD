@@ -280,3 +280,86 @@ def test_no_join_choice_soon_after_changing_sides():
     assert not offer()
     v.tick += sides.JOIN_COOLDOWN_DAYS * v.rules.ticks_per_day + 1
     assert offer()
+
+
+# --- leaders stay with the group they lead (ruling 18) ------------------------------
+
+
+def test_leader_with_members_is_never_recruited():
+    e = village()
+    v = e.village
+    ask(e, "emma", "sophie")  # Emma leads Emma's Table, which has other members
+    rule_by(e, "sophie_hearth", "sophie")  # a harsh ruling about someone else
+    e._log(
+        "ruling_announced",
+        "sophie",
+        "Sophie barred Emma from the store for three days.",
+        target="emma",
+        ruling="bar",
+        group="sophie_hearth",
+    )
+    assert not [x for x in v.dilemmas if x.kind == "recruit" and x.subject == "emma"]
+    # a leader alone in their group may still be invited
+    for m in ("arthur", "felix", "nora", "oliver"):
+        set_membership(v, m, None)
+    v.tick += sides.RECRUIT_DAYS * v.rules.ticks_per_day + 1
+    ask(e, "emma", "sophie")
+    (d,) = [x for x in v.dilemmas if x.kind == "recruit" and x.subject == "emma"]
+    # once someone joins her group again, neither the invitation nor the join holds
+    set_membership(v, "arthur", "emma_table")
+    assert sides.recruit_valid(e, d)
+    join = d.model_copy(update={"kind": "join", "citizen": "emma", "subject": "sophie"})
+    assert sides.join_valid(e, join)
+
+
+def test_no_leader_of_a_group_with_members_changes_sides_in_a_drought():
+    from civilization.village.engine import default_engine
+    from civilization.village.world_events import EventRequest
+
+    for name in ("three_citizens", "ten_citizens"):
+        e = default_engine(load_village(name))
+        e.rules_version = 4
+        for kind, sev in (("drought", "severe"), ("drought", "severe"), ("winter", "mild")):
+            e.schedule_event(EventRequest(type=kind, severity=sev, duration_days=10, start_tick=1))
+        e.run(12 * e.village.rules.ticks_per_day)
+        for ev in of_type(e, "changed_sides"):
+            assert not (ev.data["old_leader"] == ev.actor and ev.data["former"]), ev.message
+
+
+def test_join_answered_after_changing_sides_elsewhere_is_rejected():
+    """Three groups: an invitation still open when Oliver joins a third group lapses."""
+    from civilization.village.model import Group
+
+    oliver = Fixed(join="accept")
+    e = village(oliver=oliver)
+    v = e.village
+    set_membership(v, "sam", None)
+    v.groups["sam_band"] = Group(
+        id="sam_band",
+        name="Sam's Band",
+        purpose="share food",
+        founder="sam",
+        leader="sam",
+        members=[],
+        store_door="home_elm",
+    )
+    set_membership(v, "sam", "sam_band")
+    o = v.citizens["oliver"]
+    sides.pose_join(e, o, v.citizens["sophie"], v.groups["sophie_hearth"], 0, None)
+    (d,) = [x for x in v.dilemmas if x.kind == "join"]
+    sides.change_sides(e, o, v.groups["sam_band"])  # meanwhile he joined Sam's Band
+    assert sides.join_valid(e, d) == "you changed sides too recently"
+    e.run(3)
+    assert o.group == "sam_band" and len(of_type(e, "changed_sides")) == 1
+
+
+def test_changed_sides_data_carries_no_fairness_verdict():
+    """Ruling 20: who blames the leader is worked out from each former member's own
+    traits and memories when the reaction is applied, not stored in the event."""
+    e = village(sophie=Fixed(recruit="invite"), oliver=Fixed(join="accept"))
+    e.village.citizens["arthur"].traits.fairness = 0.8
+    rule(e)
+    e.run(4)
+    (moved,) = of_type(e, "changed_sides")
+    assert set(moved.data) == {"from_group", "to_group", "former", "old_leader"}
+    assert e.relationships.get("arthur", "emma").trust == -3

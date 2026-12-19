@@ -383,10 +383,8 @@ class RoutinePolicy:
             if k.status == "active":
                 if any(me.count(i) < n for i, n in k.delivery.nonzero().items()):
                     continue
-                if k.store is not None:  # a repayment: into the group's store
-                    door = obs.stores.get(k.store)
-                    if door is None:
-                        continue
+                door = obs.stores.get(k.store) if k.store is not None else None
+                if door is not None:  # a repayment: into the group's store, if it exists
                     if obs.location == door:
                         return Decision(
                             action=Deliver(contract_id=k.id),

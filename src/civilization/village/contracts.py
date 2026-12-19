@@ -42,11 +42,9 @@ def validate(engine: "VillageEngine", c: Citizen, action: ContractAction) -> str
         return None
     if k.proposer != c.id or k.status != "active":
         return "no accepted obligation for you"
-    if k.store is not None:  # a repayment goes into the group's store
-        group = v.groups.get(k.store)
+    group = v.groups.get(k.store) if k.store is not None else None
+    if group is not None:  # a repayment goes into the group's store, while it exists
         here = v.building_at(c.tile)
-        if group is None:
-            return "that store no longer exists"
         if here is None or here.id != group.store_door:
             return f"stand at the {group.name} store to repay"
         return engine._check_bundle(c, k.delivery, "delivery")
@@ -99,10 +97,11 @@ def apply(engine: "VillageEngine", c: Citizen, action: ContractAction, why: str)
             k.accepted_tick = v.tick
         record(engine, k, "active" if action.accept else "declined", why)
     else:
-        if k.store is not None:  # food owed to a group goes into its store
+        group = v.groups.get(k.store) if k.store is not None else None
+        if group is not None:  # food owed to a group goes into its store
             c.inventory["food"] -= k.delivery.food
-            v.groups[k.store].store_food += k.delivery.food
-        else:
+            group.store_food += k.delivery.food
+        else:  # an ordinary promise, or a repayment to a group that no longer exists
             engine._transfer(c, v.citizens[k.recipient], k.delivery)
         record(engine, k, "kept", why)
 

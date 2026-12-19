@@ -409,3 +409,55 @@ def test_missing_food_is_noticed_before_the_accusation_it_leads_to():
     put(e, "emma", 0)  # back at the store door: nothing new to notice
     e.step()
     assert len(of_type(e, "food_missing_noticed")) == 1
+
+
+# --- the accused's own knowledge (ruling 19) -----------------------------------------
+
+
+def _motive_case(suspect, honesty, **policies):
+    """Oliver takes food unseen; Emma, who refused `suspect` help, finds it missing."""
+    accused = policies.setdefault(suspect, Fixed(theft="take"))
+    e = village(**policies)
+    e.village.citizens[suspect].traits.honesty = honesty
+    e._log("help_refused", "emma", "Emma refused to help.", target=suspect, food=1)
+    e.step()  # nobody sees the theft
+    put(e, "emma", 0)
+    e.run(4)
+    (accused_ev,) = of_type(e, "accused")
+    assert (accused_ev.target, accused_ev.data["evidence"]) == (suspect, "motive")
+    (resp,) = seen(accused, "response")
+    return e, resp
+
+
+def test_innocent_accused_denies_honestly():
+    from civilization.village.justice import FLOOR
+
+    e, resp = _motive_case("arthur", 0.9, emma=Fixed(ruling="no_action"))
+    assert weights(resp) == {"admit": FLOOR, "deny": 1}
+    assert any("did not take" in line for line in resp.context)
+    (denied,) = of_type(e, "denied")
+    assert denied.actor == "arthur" and denied.data["lie"] == 0
+    assert not of_type(e, "admitted")
+
+
+def test_guilty_accused_still_follows_honesty():
+    e, resp = _motive_case("oliver", 0.9)
+    w = weights(resp)
+    assert w["admit"] == pytest.approx(0.9) and w["deny"] == pytest.approx(0.1)
+    assert any("You took" in line for line in resp.context)
+
+
+def test_repayment_to_a_dissolved_store_goes_to_the_leader():
+    """Ruling 22: once the group is gone, the food owed goes to the one it was owed to."""
+    e, _ = _ruled("repay")
+    (k,) = e.village.contracts.values()
+    del e.village.groups["emma_table"]
+    oliver, emma = e.village.citizens["oliver"], e.village.citizens["emma"]
+    put(e, "oliver", 0)
+    put(e, "emma", 1)
+    emma_food = emma.count("food")
+    assert RoutinePolicy().decide(e.observe("oliver")).action == Deliver(contract_id=k.id)
+    assert e.validate(oliver, Deliver(contract_id=k.id)) is None
+    e._apply(oliver, Deliver(contract_id=k.id), "Repaying Emma.")
+    assert k.status == "kept" and emma.count("food") == emma_food + 1
+    assert oliver.count("food") == 0

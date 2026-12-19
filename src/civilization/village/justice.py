@@ -274,11 +274,16 @@ def _pose_response(
         for m in engine.memory.of(accused.id)
         if "confronted_by" in m.details and m.details.get("theft_event") == theft_id
     ]
-    honesty = accused.traits.honesty
-    admit = honesty + (0.5 if evidence == "report" and confronted else 0)
+    took = _took(engine, accused.id, theft_id)
+    if took:  # a thief weighs the truth by their honesty
+        honesty = accused.traits.honesty
+        admit = honesty + (0.5 if evidence == "report" and confronted else 0)
+        deny = 1 - honesty
+    else:  # an innocent villager has nothing to admit: denying is the honest answer
+        admit, deny = FLOOR, 1.0
     options = [
         Option(id="admit", text="Admit taking the food", weight=max(FLOOR, admit)),
-        Option(id="deny", text="Deny taking the food", weight=max(FLOOR, 1 - honesty)),
+        Option(id="deny", text="Deny taking the food", weight=max(FLOOR, deny)),
     ]
     basis = {
         "seen": f"{leader.name} says they saw it.",
@@ -288,6 +293,7 @@ def _pose_response(
     context = [
         f"{leader.name}, who leads {group.name}, accuses you of taking {food} food from its store.",
         basis,
+        "You took that food." if took else "You did not take that food.",
     ]
     for m in confronted[:1]:
         who = v.citizens[str(m.details["confronted_by"])].name
@@ -301,6 +307,15 @@ def _pose_response(
         group=group.id,
         amount=food,
         about_event=theft_id,
+    )
+
+
+def _took(engine: "VillageEngine", cid: str, theft_id: int) -> bool:
+    """Whether the villager remembers taking the food themselves (their own memory of the
+    theft, not the event log)."""
+    return any(
+        m.details.get("event_type") == "food_stolen" and m.source_event_ids[:1] == [theft_id]
+        for m in engine.memory.of(cid)
     )
 
 

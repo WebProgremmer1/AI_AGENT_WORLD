@@ -6,15 +6,30 @@ change the same score twice. Lawful refusals, counters, expiries and withdrawals
 nothing: turning down a barter offer is not a betrayal.
 """
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
 from civilization.village.events import Event
 from civilization.village.model import Items, Village
 
+if TYPE_CHECKING:
+    from civilization.village.memory import MemoryBook
+
 Dimension = Literal["trust", "affinity", "respect"]
 LIMIT = 100
+FAIR = 0.6  # fairness at which a former member blames the leader, not the one who left
+
+
+def blames_leader(memory: "MemoryBook | None", village: Village, member: str, leaver: str) -> bool:
+    """A fair-minded member who remembers a ruling against the leaver blames the leader,
+    not the leaver (their own traits and memories; nothing stored in the event)."""
+    if memory is None or village.citizens[member].traits.fairness < FAIR:
+        return False
+    return any(
+        m.details.get("event_type") == "ruling_announced" and m.details.get("suspect") == leaver
+        for m in memory.of(member)
+    )
 
 
 class RelationshipChange(BaseModel):
@@ -59,9 +74,10 @@ class RelationshipBook(BaseModel):
         return {k[len(prefix) :]: r for k, r in self.edges.items() if k.startswith(prefix)}
 
     def apply_event(
-        self, event: Event, village: Village
+        self, event: Event, village: Village, memory: "MemoryBook | None" = None
     ) -> list[tuple[str, str, RelationshipChange]]:
-        """Apply the rules for one logged event. Returns the changes actually made."""
+        """Apply the rules for one logged event. Returns the changes actually made. The
+        memory book, when given, lets a reaction depend on what each villager remembers."""
         r = village.rules
         planned: list[tuple[str, str, Dimension, int, str]] = []
         if event.type == "gift_given" and event.actor and event.target:
@@ -126,13 +142,12 @@ class RelationshipBook(BaseModel):
                 planned.append((event.target, event.actor, "trust", delta, f"{leader} {verb}"))
         elif event.type == "changed_sides" and event.actor:
             leaver = village.citizens[event.actor]
-            fair = set(str(event.data.get("fair", "")).split(","))
+            old = str(event.data.get("old_leader", ""))
             for m in str(event.data.get("former", "")).split(","):
                 if m not in village.citizens:
                     continue
-                if m in fair:
-                    old = str(event.data.get("old_leader", ""))
-                    if old in village.citizens and old != m:
+                if m != old and blames_leader(memory, village, m, leaver.id):
+                    if old in village.citizens:
                         reason = f"{village.citizens[old].name}'s ruling drove {leaver.name} out"
                         planned.append((m, old, "trust", -3, reason))
                     continue

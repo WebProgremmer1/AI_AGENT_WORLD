@@ -1397,7 +1397,7 @@ class VillageEngine:
 
     def _on_event(self, event: Event) -> None:
         """Every logged event passes through here once: relationships (and memory) update."""
-        self.relationships.apply_event(event, self.village)
+        self.relationships.apply_event(event, self.village, self.memory)
         self.memory.record_event(event, self.village)
         if event.type == "ruling_announced" and self.rules_version >= 4:
             sides.after_ruling(self, event)

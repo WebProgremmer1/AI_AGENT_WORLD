@@ -20,7 +20,6 @@ FLOOR = 0.02  # every valid option keeps a chance: traits weight choices, never 
 RECRUIT_DAYS = 2  # a ruling this old is no longer a reason to invite
 RECRUITING_RULINGS = {"bar", "expel", "repay"}
 HARSHNESS = {"expel": 1.0, "bar": 0.7, "repay": 0.4}
-FAIR = 0.6  # fairness at which a former member blames the leader, not the one who left
 JOIN_COOLDOWN_DAYS = 3  # a villager who changed sides this recently is not asked to join
 
 
@@ -76,10 +75,15 @@ def after_help_request(engine: "VillageEngine", request: Event) -> None:
 
 
 def _barred_recruit(engine: "VillageEngine", group: Group, cid: str) -> bool:
-    """No invitation for someone this group just punished or keeps out of its store, nor
-    for someone who changed sides too recently to be asked to join."""
+    """No invitation for someone this group just punished or keeps out of its store, for
+    someone who changed sides too recently to be asked to join, or for the leader of a
+    group with other members (a leader stays with the group they lead)."""
     v = engine.village
-    if group.barred.get(cid, 0) > v.tick or recently_changed_sides(engine, cid):
+    if (
+        group.barred.get(cid, 0) > v.tick
+        or recently_changed_sides(engine, cid)
+        or leads_others(engine, cid)
+    ):
         return True
     window = RECRUIT_DAYS * v.rules.ticks_per_day
     for e in reversed(engine.events):
@@ -93,6 +97,11 @@ def _barred_recruit(engine: "VillageEngine", group: Group, cid: str) -> bool:
         ):
             return True
     return False
+
+
+def leads_others(engine: "VillageEngine", cid: str) -> bool:
+    """Whether the villager leads a group that has members besides them."""
+    return any(g.leader == cid and len(g.members) > 1 for g in engine.village.groups.values())
 
 
 def recently_changed_sides(engine: "VillageEngine", cid: str) -> bool:
@@ -197,7 +206,7 @@ def pose_join(
     ruling_id: int | None,
 ) -> None:
     v = engine.village
-    if recently_changed_sides(engine, invitee.id):
+    if recently_changed_sides(engine, invitee.id) or leads_others(engine, invitee.id):
         return
     ruling = _ruling_event(engine, ruling_id)
     kind = str(ruling.data.get("ruling")) if ruling is not None else "none"
@@ -245,6 +254,10 @@ def join_valid(engine: "VillageEngine", d: Dilemma) -> str | None:
         return "the group no longer exists"
     if d.citizen in group.members:
         return "you already belong to the group"
+    if leads_others(engine, d.citizen):
+        return "you lead a group with other members"
+    if recently_changed_sides(engine, d.citizen):
+        return "you changed sides too recently"
     return None
 
 
@@ -270,12 +283,10 @@ def change_sides(engine: "VillageEngine", me: Citizen, new: Group) -> Event:
     v = engine.village
     old = v.groups.get(me.group or "")
     former: list[str] = []
-    fair: list[str] = []
     old_leader = ""
     if old is not None:
         old_leader = old.leader
         former = [m for m in old.members if m != me.id]
-        fair = [m for m in former if _blames_leader(engine, m, me.id) and m != old_leader]
         if not former:  # the last member leaves: the group ends, the store goes with them
             me.inventory["food"] = me.count("food") + old.store_food
             del v.groups[old.id]
@@ -290,16 +301,5 @@ def change_sides(engine: "VillageEngine", me: Citizen, new: Group) -> Event:
         from_group=old.id if old is not None else "",
         to_group=new.id,
         former=",".join(former),
-        fair=",".join(fair),
         old_leader=old_leader,
-    )
-
-
-def _blames_leader(engine: "VillageEngine", member: str, leaver: str) -> bool:
-    """A fair-minded member who remembers the ruling blames the leader, not the leaver."""
-    if engine.village.citizens[member].traits.fairness < FAIR:
-        return False
-    return any(
-        m.details.get("event_type") == "ruling_announced" and m.details.get("suspect") == leaver
-        for m in engine.memory.of(member)
     )
