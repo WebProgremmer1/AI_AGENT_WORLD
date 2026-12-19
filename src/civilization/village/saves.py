@@ -7,6 +7,7 @@ Model calls still in flight are not saved: those citizens resume idle.
 """
 
 import json
+import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -91,8 +92,9 @@ def write_save(engine: "VillageEngine", directory: Path, name: str) -> Path:
     tmp = path.with_suffix(".json.tmp")
     state = engine_state(engine)
     tmp.write_text(json.dumps(state))
+    stat = tmp.stat()  # renaming keeps the file's identity, and nothing else can change it
     tmp.replace(path)  # never leave a half-written save behind
-    _write_meta(path, _summary(path.stem, state))
+    _write_meta(path, _summary(path.stem, state), stat)
     return path
 
 
@@ -104,39 +106,70 @@ def read_save(directory: Path, name: str) -> dict:
 
 
 # A small summary beside each save, so listing never parses saves of several megabytes.
-# It records the save's size and modification time and is trusted only while both still
-# match. Otherwise (older saves, comparison branches, files copied by hand) the save is
-# read once and the summary is rewritten. Losing the folder only costs one slow listing.
+# It records the identity (inode, size and modification time) of the exact file it was
+# made from and is trusted only while all three still match and its fields are valid.
+# Otherwise (older saves, comparison branches, files copied by hand, a save replaced while
+# it was being listed) the save is read once and the summary is rewritten. Losing the
+# folder only costs one slow listing.
 META_DIR = ".meta"
+SUMMARY_FIELDS = {"name", "tick", "day", "ticks_per_day", "saved_at", "policy_mode"}
+
+
+def _is_count(value: object) -> bool:
+    return type(value) is int and value >= 0
 
 
 def _summary(name: str, data: dict) -> dict:
+    """Raises ValueError for a save whose figures can't be summarised."""
     village = data["village"]
+    tick = village["tick"]
     tpd = village.get("rules", {}).get("ticks_per_day", 40)
+    if not _is_count(tick) or not _is_count(tpd) or tpd == 0:
+        raise ValueError(f"save {name!r} has an invalid tick or day length")
+    saved_at, policy_mode = data.get("saved_at") or "", data.get("policy_mode") or ""
+    if not isinstance(saved_at, str) or not isinstance(policy_mode, str):
+        raise ValueError(f"save {name!r} has invalid details")
     return {
         "name": name,
-        "tick": village["tick"],
-        "day": village["tick"] // tpd,
+        "tick": tick,
+        "day": tick // tpd,
         "ticks_per_day": tpd,
-        "saved_at": data.get("saved_at", ""),
-        "policy_mode": data.get("policy_mode", ""),
+        "saved_at": saved_at,
+        "policy_mode": policy_mode,
     }
+
+
+def _valid_summary(name: str, summary: object) -> bool:
+    if not isinstance(summary, dict) or set(summary) != SUMMARY_FIELDS:
+        return False
+    tick, tpd = summary["tick"], summary["ticks_per_day"]
+    return (
+        summary["name"] == name
+        and _is_count(tick)
+        and _is_count(tpd)
+        and tpd > 0
+        and summary["day"] == tick // tpd
+        and isinstance(summary["saved_at"], str)
+        and isinstance(summary["policy_mode"], str)
+    )
+
+
+def _identity(stat: os.stat_result) -> dict:
+    return {"ino": stat.st_ino, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
 
 
 def _meta_path(save: Path) -> Path:
     return save.parent / META_DIR / save.name
 
 
-def _write_meta(save: Path, summary: dict) -> None:
-    """Best effort: a missing or failed summary only makes the next listing slower."""
+def _write_meta(save: Path, summary: dict, stat: os.stat_result) -> None:
+    """Best effort: a missing or failed summary only makes the next listing slower.
+    `stat` must describe the file the summary was made from, not whatever is there now."""
     try:
-        stat = save.stat()
         meta = _meta_path(save)
         meta.parent.mkdir(exist_ok=True)
         tmp = meta.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps({"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "summary": summary})
-        )
+        tmp.write_text(json.dumps(_identity(stat) | {"summary": summary}))
         tmp.replace(meta)
     except OSError:
         pass
@@ -144,13 +177,22 @@ def _write_meta(save: Path, summary: dict) -> None:
 
 def _cached_summary(save: Path) -> dict | None:
     try:
-        stat = save.stat()
+        identity = _identity(save.stat())
         meta = json.loads(_meta_path(save).read_text())
-        if meta["size"] == stat.st_size and meta["mtime_ns"] == stat.st_mtime_ns:
-            return meta["summary"]
+        if all(meta[key] == value for key, value in identity.items()):
+            if _valid_summary(save.stem, meta["summary"]):
+                return meta["summary"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def _read_summary(path: Path) -> tuple[dict, os.stat_result]:
+    """Summarise a save from one open file, with that same file's identity."""
+    with path.open("rb") as file:
+        stat = os.fstat(file.fileno())
+        data = json.loads(file.read())
+    return _summary(path.stem, data), stat
 
 
 def list_saves(directory: Path) -> list[dict]:
@@ -161,9 +203,9 @@ def list_saves(directory: Path) -> list[dict]:
         summary = _cached_summary(path)
         if summary is None:
             try:
-                summary = _summary(path.stem, json.loads(path.read_text()))
-            except (OSError, ValueError, KeyError, TypeError):
-                continue  # an unreadable file isn't offered for loading
-            _write_meta(path, summary)
+                summary, stat = _read_summary(path)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue  # an unreadable or malformed file isn't offered for loading
+            _write_meta(path, summary, stat)
         saves.append(summary)
     return saves

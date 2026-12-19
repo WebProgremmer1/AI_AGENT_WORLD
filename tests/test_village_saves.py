@@ -218,3 +218,59 @@ def test_comparison_saves_are_listed(tmp_path):
         Comparison(source="src", prefix="cmp", days=1, event=EventRequest(type="drought")),
     )
     assert [s["name"] for s in list_saves(tmp_path)] == ["cmp-base", "cmp-event", "src"]
+
+
+def test_a_save_overwritten_while_listing_is_not_cached_stale(tmp_path, monkeypatch):
+    # Review item 2: the listing read the old save, the save was replaced, and the old
+    # summary was stored with the replacement's size and time, so it stayed stale.
+    from civilization.village import saves
+
+    write_save(played(1), tmp_path, "slot")
+    shutil.rmtree(tmp_path / ".meta")
+    newer = write_save(played(2), tmp_path / "newer", "slot")
+    original = saves._summary
+
+    def summary_then_overwrite(name, data):
+        result = original(name, data)
+        os.replace(newer, tmp_path / "slot.json")  # a save lands mid-listing
+        return result
+
+    monkeypatch.setattr(saves, "_summary", summary_then_overwrite)
+    assert list_saves(tmp_path)[0]["tick"] == TPD  # what was read at the time
+    monkeypatch.setattr(saves, "_summary", original)
+    assert list_saves(tmp_path)[0]["tick"] == 2 * TPD
+
+
+GOOD = {"name": "slot", "tick": 40, "day": 1, "ticks_per_day": 40}
+GOOD |= {"saved_at": "", "policy_mode": ""}
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        GOOD | {"name": "other"},
+        GOOD | {"tick": "40"},
+        GOOD | {"ticks_per_day": 0},
+        {"name": "slot", "tick": 40},
+        ["not", "a", "summary"],
+    ],
+)
+def test_invalid_metadata_is_never_listed(tmp_path, summary):
+    path = write_save(played(1), tmp_path, "slot")
+    meta = tmp_path / ".meta" / "slot.json"
+    data = json.loads(meta.read_text())
+    meta.write_text(json.dumps(data | {"summary": summary}))
+    (listed,) = list_saves(tmp_path)
+    assert listed["name"] == "slot" and listed["tick"] == TPD
+    assert json.loads(meta.read_text())["summary"] == listed
+    assert path.is_file()
+
+
+def test_a_malformed_save_does_not_break_the_listing(tmp_path):
+    write_save(played(1), tmp_path, "good")
+    data = read_save(tmp_path, "good")
+    data["village"]["rules"]["ticks_per_day"] = 0
+    (tmp_path / "zero.json").write_text(json.dumps(data))
+    data["village"]["rules"]["ticks_per_day"], data["village"]["tick"] = TPD, -3
+    (tmp_path / "negative.json").write_text(json.dumps(data))
+    assert [s["name"] for s in list_saves(tmp_path)] == ["good"]
