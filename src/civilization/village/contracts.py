@@ -23,9 +23,7 @@ def validate(engine: "VillageEngine", c: Citizen, action: ContractAction) -> str
         for bundle in (action.delivery, action.advance):
             if any(n > v.rules.max_trade_qty for n in bundle.nonzero().values()):
                 return "quantity exceeds the trade limit"
-        outstanding = sum(
-            k.proposer == c.id and k.status in ("pending", "active") for k in v.contracts.values()
-        )
+        outstanding = sum(k.proposer == c.id for k in v.open_contracts())
         if outstanding >= v.rules.max_open_offers:
             return "too many outstanding promises"
         return None
@@ -99,6 +97,6 @@ def apply(engine: "VillageEngine", c: Citizen, action: ContractAction, why: str)
 
 def settle_due(engine: "VillageEngine") -> None:
     """Delivery is allowed through the last turn of the due tick."""
-    for k in engine.village.contracts.values():
-        if k.due_tick <= engine.village.tick and k.status in ("active", "pending"):
+    for k in engine.village.open_contracts():
+        if k.due_tick <= engine.village.tick:
             record(engine, k, "broken" if k.status == "active" else "expired")

@@ -5,7 +5,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from civilization.village.world_events import EnvironmentEvent
 
@@ -249,6 +249,20 @@ class Citizen(BaseModel):
         return self.inventory.get(item, 0)
 
 
+class OpenIdCache(dict):
+    """A lookup cache. Pydantic compares private attributes in `==`, and a cache must
+    never make two villages with the same state compare as different."""
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, OpenIdCache)
+
+    __hash__ = None
+
+
+OPEN_OFFER = ("pending",)
+OPEN_CONTRACT = ("pending", "active")
+
+
 class Village(BaseModel):
     width: int
     height: int
@@ -272,6 +286,29 @@ class Village(BaseModel):
     environment: list[EnvironmentEvent] = []  # scheduled, active and ended events
     next_env_id: int = 1
     jobs: dict[str, Job] = {}  # empty means the default jobs (also for saves from before jobs)
+    # Ids of offers and agreements that may still be open, in creation order. Not saved.
+    _open_ids: "OpenIdCache" = PrivateAttr(default_factory=lambda: OpenIdCache())
+
+    def open_offers(self) -> list[TradeOffer]:
+        """Pending offers in creation order, without rescanning every offer ever made."""
+        return self._open("offers", self.offers, OPEN_OFFER)
+
+    def open_contracts(self) -> list[Contract]:
+        """Pending and active agreements in creation order."""
+        return self._open("contracts", self.contracts, OPEN_CONTRACT)
+
+    def _open(self, name: str, items: dict, open_statuses: tuple[str, ...]) -> list:
+        # Statuses only ever move away from open, so a closed id can be dropped for good.
+        # Anything added (by the engine, a test or a save) changes the dict's length or
+        # identity, and the list is rebuilt from scratch.
+        seen = self._open_ids.get(name)
+        if seen is None or seen[0] != id(items) or seen[1] != len(items):
+            candidates = list(items)
+        else:
+            candidates = seen[2]
+        still_open = [k for k in candidates if k in items and items[k].status in open_statuses]
+        self._open_ids[name] = (id(items), len(items), still_open)
+        return [items[k] for k in still_open]
 
     @model_validator(mode="after")
     def _check(self) -> "Village":

@@ -177,7 +177,7 @@ class VillageEngine:
                     received.append(m)
         talk.reverse()
         received.reverse()
-        offers = v.offers.values()
+        offers = v.open_offers()
         mine = []
         for event in reversed(self.events):
             if (
@@ -227,19 +227,14 @@ class VillageEngine:
             offers_for_me=[
                 o.model_copy(deep=True)
                 for o in offers
-                if o.recipient == cid and o.status == "pending" and o.visible_from <= v.tick
+                if o.recipient == cid and o.visible_from <= v.tick
             ],
             contracts=[
                 k.model_copy(deep=True)
-                for k in v.contracts.values()
-                if k.status in ("pending", "active")
-                and (cid == k.proposer or (cid == k.recipient and v.tick > k.created_tick))
+                for k in v.open_contracts()
+                if cid == k.proposer or (cid == k.recipient and v.tick > k.created_tick)
             ],
-            my_offers=[
-                o.model_copy(deep=True)
-                for o in offers
-                if o.proposer == cid and o.status == "pending"
-            ],
+            my_offers=[o.model_copy(deep=True) for o in offers if o.proposer == cid],
         )
 
     def model_calls(self) -> int:
@@ -279,7 +274,7 @@ class VillageEngine:
             "population": len(v.citizens),
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
-            "open_offers": sum(o.status == "pending" for o in v.offers.values()),
+            "open_offers": len(v.open_offers()),
             "buildings": [b.model_dump() for b in v.buildings.values()],
             "obstacles": [o.model_dump() for o in v.obstacles],
             "citizens": [
@@ -430,8 +425,8 @@ class VillageEngine:
 
     def _expire_offers(self) -> None:
         v = self.village
-        for o in v.offers.values():
-            if o.status == "pending" and v.tick >= o.expires_at:
+        for o in v.open_offers():
+            if v.tick >= o.expires_at:
                 o.status, o.resolved_tick = "expired", v.tick
                 self._log(
                     "trade_expired",
@@ -768,9 +763,7 @@ class VillageEngine:
         for bundle in (gives, requests):
             if any(n > r.max_trade_qty for n in bundle.nonzero().values()):
                 return f"at most {r.max_trade_qty} of any item per trade"
-        open_offers = sum(
-            o.proposer == c.id and o.status == "pending" for o in self.village.offers.values()
-        )
+        open_offers = sum(o.proposer == c.id for o in self.village.open_offers())
         if open_offers >= r.max_open_offers:
             return f"already has {r.max_open_offers} open offers"
         return self._lacks(c, gives, f"{c.name} doesn't have")
