@@ -285,5 +285,30 @@ def test_old_live_save_runs_under_v4(tmp_path):
             citizen["traits"].pop(trait, None)
     fresh, _ = build_village("mock", "three_citizens")
     restore_engine(fresh, data)
+    assert fresh.rules_version == 4
+    for citizen in fresh.village.citizens.values():
+        t = citizen.traits
+        assert (t.greed, t.honesty, t.loyalty, t.fairness) == (0.5,) * 4
+    start = fresh.village.tick
     fresh.run(40)
+    assert fresh.village.tick == start + 40
     assert not [e for e in fresh.events if e.type.startswith("dilemma")]
+
+
+def test_strip_newer_fields_drops_only_newer_keys():
+    from civilization.village.branches import strip_newer_fields
+
+    engine, _ = build_village("mock", "three_citizens")
+    state = engine_state(engine)
+    v4_keys = {"groups", "dilemmas", "help_requests", "next_dilemma_id"}
+    state["village"]["help_requests"] = []  # not a field yet; stripped all the same
+    newest = json.loads(json.dumps(state))
+    strip_newer_fields(newest, 4)
+    assert v4_keys <= set(newest["village"])
+    assert "greed" in next(iter(newest["village"]["citizens"].values()))["traits"]
+    strip_newer_fields(state, 3)
+    assert not v4_keys & set(state["village"])
+    for citizen in state["village"]["citizens"].values():
+        assert not {"group", "drawn_today"} & set(citizen)
+        assert not {"greed", "honesty", "loyalty", "fairness"} & set(citizen["traits"])
+    strip_newer_fields(state, 3)  # already gone: no error

@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from civilization.village.dilemmas import Dilemma
 from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
@@ -332,6 +333,8 @@ class Village(BaseModel):
     environment: list[EnvironmentEvent] = []  # scheduled, active and ended events
     next_env_id: int = 1
     groups: dict[str, Group] = {}
+    dilemmas: list[Dilemma] = []  # posed and not yet answered (rules version 4)
+    next_dilemma_id: int = 1
     jobs: dict[str, Job] = {}  # empty means the default jobs (also for saves from before jobs)
     # Ids of offers and agreements that may still be open, in creation order. Not saved.
     _open_ids: "OpenIdCache" = PrivateAttr(default_factory=lambda: OpenIdCache())

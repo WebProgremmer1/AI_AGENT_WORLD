@@ -39,6 +39,7 @@ from civilization.village.actions import (
     Wait,
     Work,
 )
+from civilization.village.dilemmas import Dilemma, Option, scripted_answer
 from civilization.village.events import Event
 from civilization.village.memory import BeliefDraft, MemoryBook, ReflectionContext
 from civilization.village.model import Citizen, Items, Message, TradeOffer, Village
@@ -96,6 +97,12 @@ class VillageEngine:
         self.relationships = RelationshipBook()
         self.memory = MemoryBook()
         self._reflections: dict[str, Future[list[BeliefDraft]]] = {}
+        # Dilemmas (rules version 4): every answer, in order, and each kind's handlers.
+        self.answers: list[dict] = []
+        self._resolve: dict[str, Callable[[Dilemma, str], None]] = {}
+        self._still_valid: dict[str, Callable[[Dilemma], str | None]] = {}
+        # citizen -> (answer in flight, tick asked, dilemma id)
+        self._pending_answers: dict[str, tuple[Future[tuple[str, str]], int, int]] = {}
 
     # --- public ---------------------------------------------------------------
 
@@ -146,6 +153,57 @@ class VillageEngine:
             env_id=event.id,
         )
         return event
+
+    def register(
+        self,
+        kind: str,
+        valid: Callable[[Dilemma], str | None],
+        apply: Callable[[Dilemma, str], None],
+    ) -> None:
+        """Handle one dilemma kind. `valid` says why a dilemma can no longer be acted on
+        (or None); `apply` carries out the chosen option. The engine checks `valid` just
+        before `apply`, so an answer that arrives too late never does the impossible."""
+        self._still_valid[kind] = valid
+        self._resolve[kind] = apply
+
+    def pose(
+        self,
+        d_kind: str,
+        citizen: str,
+        options: list[Option],
+        context: list[str],
+        **fields: str | int | None,
+    ) -> Dilemma:
+        """Offer a villager a choice, answered before their next decision."""
+        v = self.village
+        if self.rules_version < 4:
+            raise ValueError(f"dilemmas need rules version 4 (running {self.rules_version})")
+        if d_kind not in self._resolve:
+            raise ValueError(f"no handler is registered for {d_kind!r} dilemmas")
+        if citizen not in v.citizens:
+            raise ValueError(f"there is no citizen {citizen!r}")
+        ids = [o.id for o in options]
+        if not 2 <= len(ids) <= 4 or len(set(ids)) != len(ids):
+            raise ValueError("a dilemma needs 2 to 4 options with distinct ids")
+        d = Dilemma(
+            id=v.next_dilemma_id,
+            kind=d_kind,
+            citizen=citizen,
+            tick=v.tick,
+            options=[o.model_copy() for o in options],
+            context=list(context),
+            **fields,
+        )
+        v.next_dilemma_id += 1
+        v.dilemmas.append(d)
+        self._log(
+            "dilemma_posed",
+            citizen,
+            f"{self._name(citizen)} faces a choice ({d_kind}).",
+            dilemma_id=d.id,
+            dilemma=d_kind,
+        )
+        return d
 
     def turn_order(self) -> list[str]:
         ids = sorted(self.village.citizens)
@@ -259,7 +317,10 @@ class VillageEngine:
             future.cancel()
         for future in self._reflections.values():
             future.cancel()
+        for future, _, _ in self._pending_answers.values():
+            future.cancel()
         self._pending.clear()
+        self._pending_answers.clear()
         self._reflections.clear()
 
     def close(self) -> None:
@@ -494,6 +555,8 @@ class VillageEngine:
     # --- decisions --------------------------------------------------------------
 
     def _decide(self, c: Citizen) -> None:
+        if c.id not in self._pending and self._answer_dilemma(c):
+            return
         if self.executor is None:
             decision = self.policies[c.id].decide(self._observe_for_decision(c))
             if not isinstance(decision, Decision):
@@ -532,6 +595,88 @@ class VillageEngine:
             )
             return
         self._apply_decision(c, decision)
+
+    # --- dilemmas -----------------------------------------------------------------
+
+    def _answer_dilemma(self, c: Citizen) -> bool:
+        """Answer (or keep waiting on) the citizen's oldest open dilemma instead of
+        deciding. False if there is none."""
+        if self.rules_version < 4:
+            return False
+        pending = self._pending_answers.get(c.id)
+        if pending is not None:
+            future, asked_at, dilemma_id = pending
+            if not future.done():
+                return True
+            del self._pending_answers[c.id]
+            c.activity.type = "idle"
+            d = next((x for x in self.village.dilemmas if x.id == dilemma_id), None)
+            if d is None:  # closed meanwhile (e.g. a save was loaded)
+                return False
+            try:
+                option, reason = future.result()
+            except Exception as err:  # a failed answer must never corrupt the world
+                option, reason = scripted_answer(d), f"fallback: {err}"
+            age = self.village.tick - asked_at
+            stale = None
+            if age > self.village.rules.max_decision_age:
+                stale = f"the answer took {age} ticks and was out of date"
+            self._settle(c, d, option, reason, stale)
+            return True
+        d = next((x for x in self.village.dilemmas if x.citizen == c.id), None)
+        if d is None:
+            return False
+        answer = getattr(self.policies[c.id], "answer", None)
+        if answer is None:
+            self._settle(c, d, scripted_answer(d), "scripted")
+        elif self.executor is None:
+            option, reason = answer(d.model_copy(deep=True))
+            self._settle(c, d, option, reason)
+        else:
+            future = self.executor.submit(answer, d.model_copy(deep=True))
+            self._pending_answers[c.id] = (future, self.village.tick, d.id)
+            c.activity.type = "thinking"
+        return True
+
+    def _settle(
+        self, c: Citizen, d: Dilemma, option: str, reason: str, stale: str | None = None
+    ) -> None:
+        """Record the answer, then carry it out only if the dilemma still holds."""
+        self.village.dilemmas.remove(d)
+        if option not in d.option_ids():
+            option, reason = scripted_answer(d), f"fallback: {option!r} is not an option"
+        self.answers.append(
+            {
+                "tick": self.village.tick,
+                "citizen": c.id,
+                "dilemma_id": d.id,
+                "kind": d.kind,
+                "answer": option,
+                "reason": reason,
+            }
+        )
+        self._log(
+            "dilemma_answered",
+            c.id,
+            f"{c.name} chose: {next(o.text for o in d.options if o.id == option)}",
+            summary=reason,
+            dilemma_id=d.id,
+            dilemma=d.kind,
+            answer=option,
+        )
+        valid = self._still_valid.get(d.kind)
+        error = stale or (valid(d) if valid else "nothing handles this kind of choice")
+        if error is not None:
+            self._log(
+                "dilemma_expired",
+                c.id,
+                f"{c.name}'s choice no longer applies: {error}.",
+                success=False,
+                dilemma_id=d.id,
+                dilemma=d.kind,
+            )
+            return
+        self._resolve[d.kind](d, option)
 
     def _observe_for_decision(self, c: Citizen) -> Observation:
         """Observe, attach recalled memories, and mark delivered messages as shown."""

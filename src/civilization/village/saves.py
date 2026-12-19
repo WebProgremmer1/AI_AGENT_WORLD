@@ -39,6 +39,7 @@ def engine_state(engine: "VillageEngine") -> dict:
         "saved_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "model": engine.model,
         "decisions": list(engine.decisions),
+        "answers": list(engine.answers),
         "branch": engine.branch,
         "policy_mode": engine.policy_mode,
         "village": engine.village.model_dump(mode="json"),
@@ -69,6 +70,7 @@ def restore_engine(engine: "VillageEngine", data: dict) -> None:
             c.activity.type = "idle"
     engine.discard_pending()
     engine.decisions = list(data.get("decisions", []))
+    engine.answers = list(data.get("answers", []))
     engine.last_observation.clear()
     engine.branch = data.get("branch")
     engine.village = village

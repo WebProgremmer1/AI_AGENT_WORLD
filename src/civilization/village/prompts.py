@@ -5,6 +5,7 @@ Everything that changes goes into the turn prompt, built only from that citizen'
 observation: no other citizen's inventory, goals or private messages.
 """
 
+from civilization.village.dilemmas import Dilemma
 from civilization.village.memory import ReflectionContext
 from civilization.village.model import Items, Job, Rules
 from civilization.village.observation import Observation
@@ -212,4 +213,20 @@ def reflection_prompt(ctx: ReflectionContext) -> str:
     if not ctx.memories:
         lines.append("- (nothing notable)")
     lines += ["", "Call record_beliefs with what you have learned (an empty list is fine)."]
+    return "\n".join(lines)
+
+
+DILEMMA_SYSTEM = (
+    "You are a citizen of a small village, facing a choice that matters. You know only "
+    "what is listed. Pick one of the options by calling choose, with a one-line reason."
+)
+
+
+def dilemma_prompt(d: Dilemma) -> str:
+    """The choice, built only from what the poser gave: the villager's own knowledge."""
+    lines = ["What you know:"]
+    lines += [f"- {line}" for line in d.context] or ["- (nothing more)"]
+    lines += ["", "Your options:"]
+    lines += [f"- {o.id}: {o.text}" for o in d.options]
+    lines += ["", "Call choose with the id of one option and a one-line reason."]
     return "\n".join(lines)

@@ -18,13 +18,17 @@ from civilization.llm.types import (
     Message,
     ToolResult,
     ToolResultsMessage,
+    ToolSpec,
     Usage,
     UserMessage,
 )
 from civilization.village.actions import Decision, Wait
+from civilization.village.dilemmas import Dilemma, scripted_answer
 from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.observation import Observation
 from civilization.village.prompts import (
+    DILEMMA_SYSTEM,
+    dilemma_prompt,
     reflection_prompt,
     reflection_system,
     system_prompt,
@@ -36,6 +40,30 @@ from civilization.village.tools import (
     BELIEF_TOOL,
     parse_decision,
 )
+
+MAX_REASON = 200
+
+
+def choose_tool(d: Dilemma) -> ToolSpec:
+    """The one tool for answering a dilemma: an option id and a one-line reason."""
+    return ToolSpec(
+        name="choose",
+        description="Choose one of the options you were given.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "option": {
+                    "type": "string",
+                    "enum": d.option_ids(),
+                    "description": "The id of the option you choose.",
+                },
+                "reason": {"type": "string", "description": "Why, in one short line."},
+            },
+            "required": ["option", "reason"],
+            "additionalProperties": False,
+        },
+    )
+
 
 NO_TOOL_NUDGE = "Please act now by calling exactly one of the tools."
 MAX_ATTEMPTS = 2  # the first answer plus one correction
@@ -139,6 +167,33 @@ class VillageLLMPolicy:
             return [BeliefDraft.model_validate(b) for b in call.arguments.get("beliefs", [])][:3]
         except (ValidationError, TypeError, AttributeError):
             return []
+
+    def answer(self, d: Dilemma) -> tuple[str, str]:
+        """One model call. Anything unusable falls back to the scripted answer."""
+        if self.budget is not None and not self.budget.try_acquire():
+            return scripted_answer(d), "fallback: the village's model-call budget is used up"
+        try:
+            response = self.client.complete(
+                DILEMMA_SYSTEM,
+                [UserMessage(content=dilemma_prompt(d))],
+                [choose_tool(d)],
+                self.max_tokens,
+            )
+        except LLMError as err:
+            if err.fatal:
+                raise
+            return scripted_answer(d), "fallback: the model was unavailable"
+        if self.budget is not None:
+            self.budget.record(response.usage)
+        call = next((c for c in response.tool_calls if c.name == "choose"), None)
+        if call is None:
+            return scripted_answer(d), "fallback: the model made no choice"
+        option = call.arguments.get("option")
+        if option not in d.option_ids():
+            return scripted_answer(d), f"fallback: {option!r} is not one of the options"
+        reason = call.arguments.get("reason")
+        reason = " ".join(reason.split())[:MAX_REASON] if isinstance(reason, str) else ""
+        return option, reason or "(no reason given)"
 
     @staticmethod
     def _fallback(trace: DecisionTrace, reason: str) -> Decision:

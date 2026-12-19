@@ -48,6 +48,9 @@ SALIENCE: dict[str, float] = {
 }
 # Events nobody needs to remember: movement, waiting, bookkeeping.
 NOT_REMEMBERED = {
+    "dilemma_posed",
+    "dilemma_answered",
+    "dilemma_expired",
     "wait_started",
     "move_started",
     "arrived",

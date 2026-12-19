@@ -81,6 +81,7 @@ def compare(directory: Path, request: Comparison) -> dict:
                 "end": start + ticks,
                 "event": event.model_dump() if event else None,
                 "decision_start": len(engine.decisions),
+                "answer_start": len(engine.answers),
                 "source_model": source.get("model"),
                 "rules_version": engine.rules_version,
             }
@@ -154,6 +155,7 @@ def replay(directory: Path, name: str) -> dict:
     from collections import deque
 
     from civilization.village.actions import Decision
+    from civilization.village.dilemmas import Dilemma
     from civilization.village.observation import Observation
     from civilization.village.policy import RoutinePolicy
 
@@ -174,6 +176,9 @@ def replay(directory: Path, name: str) -> dict:
     if source.get("saved_at") != branch["saved_at"] or source["village"]["tick"] != branch["start"]:
         raise ValueError("the source save has changed")
     actions = deque(saved["decisions"][branch["decision_start"] :])
+    # Comparisons from before dilemmas recorded no answers.
+    answer_start = branch.get("answer_start")
+    answers = deque([] if answer_start is None else saved["answers"][answer_start:])
 
     class RecordedPolicy(RoutinePolicy):
         def decide(self, obs: Observation) -> Decision:
@@ -183,6 +188,18 @@ def replay(directory: Path, name: str) -> dict:
             if (row["tick"], row["citizen"]) != (obs.tick, obs.me.id):
                 raise ValueError(f"decision order changed at tick {obs.tick}")
             return Decision.model_validate(row["decision"])
+
+        def answer(self, d: Dilemma) -> tuple[str, str]:
+            if not answers:
+                raise ValueError("recording ended early")
+            row = answers.popleft()
+            if (row["tick"], row["citizen"], row["dilemma_id"]) != (
+                engine.village.tick,
+                d.citizen,
+                d.id,
+            ):
+                raise ValueError(f"answer order changed at tick {engine.village.tick}")
+            return row["answer"], row["reason"]
 
     engine = default_engine(Village.model_validate(source["village"]))
     restore_engine(engine, source)
@@ -202,9 +219,12 @@ def replay(directory: Path, name: str) -> dict:
         for offer in actual["village"]["offers"].values():
             offer.pop("occupations")
     strip_newer_fields(actual, version)
-    for field in ("village", "events", "decisions", "memory"):
+    fields = ("village", "events", "decisions", "memory")
+    if "answers" in saved:
+        fields += ("answers",)
+    for field in fields:
         if saved[field] != actual[field]:
             raise ValueError(f"recorded {field} did not match the replay")
-    if actions or actual["relationships"]["edges"] != saved["relationships"]["edges"]:
+    if actions or answers or actual["relationships"]["edges"] != saved["relationships"]["edges"]:
         raise ValueError("unconsumed actions or relationship mismatch")
     return {"tick": engine.village.tick, "events": len(engine.events)}

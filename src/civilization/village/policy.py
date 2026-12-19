@@ -40,6 +40,7 @@ from civilization.village.actions import (
     Wait,
     Work,
 )
+from civilization.village.dilemmas import Dilemma, scripted_answer
 from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.model import Items, TradeOffer
 from civilization.village.observation import Observation, PublicCitizen
@@ -47,6 +48,9 @@ from civilization.village.reflection import mock_reflect
 
 
 class Policy(Protocol):
+    """A policy may also define `answer(dilemma) -> (option id, reason)`. The engine
+    answers with `scripted_answer` for policies that don't."""
+
     def decide(self, observation: Observation) -> Decision: ...
 
 
@@ -78,6 +82,9 @@ class RoutinePolicy:
 
     def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
         return mock_reflect(ctx)
+
+    def answer(self, dilemma: Dilemma) -> tuple[str, str]:
+        return scripted_answer(dilemma), "scripted"
 
     def decide(self, obs: Observation) -> Decision:
         me, rules = obs.me, obs.rules
