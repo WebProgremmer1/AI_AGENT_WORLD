@@ -65,3 +65,26 @@ def test_citizen_knowledge_puts_theft_and_justice_before_help(tmp_path):
     assert knowledge[0]["evidence"] == "saw_act"
     rest = [k["tick"] for k in knowledge[1:]]
     assert rest == sorted(rest, reverse=True)
+
+
+def test_dilemma_events_are_flagged_hidden(tmp_path):
+    """Ruling 21: dilemma bookkeeping stays in the feed but is marked hidden."""
+    e = ten_village(oliver=Answers("take"))
+    stolen(e)
+    e.run(3)
+    with client(e, tmp_path) as c:
+        rows = c.get("/api/events", params={"limit": 1000}).json()["events"]
+        groups = c.get("/api/groups").json()["groups"]
+    dilemma_rows = [r for r in rows if r["type"].startswith("dilemma_")]
+    assert dilemma_rows and all(r["hidden"] is True for r in dilemma_rows)
+    assert any(r["type"] == "dilemma_posed" for r in dilemma_rows)
+    g = next(x for x in groups if x["id"] == "emma_table")
+    assert g["recent"] and all("hidden" in r for r in g["recent"])
+    assert any(r["hidden"] for r in g["recent"] if r["type"] == "food_stolen")
+    # the last ten of the group's events, oldest first
+    mine = [
+        ev.id
+        for ev in e.events
+        if ev.data.get("group") == "emma_table" or ev.id in e.village.groups["emma_table"].history
+    ]
+    assert [r["id"] for r in g["recent"]] == mine[-10:]

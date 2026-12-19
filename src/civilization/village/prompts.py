@@ -6,6 +6,7 @@ observation: no other citizen's inventory, goals or private messages.
 """
 
 from civilization.village.dilemmas import Dilemma
+from civilization.village.groups import HELP_REQUESTS_PER_DAY, REFUSED_DAYS
 from civilization.village.memory import ReflectionContext
 from civilization.village.model import Items, Job, Rules
 from civilization.village.observation import Observation
@@ -105,7 +106,10 @@ def turn_prompt(obs: Observation) -> str:
             f"acceptance: {k.advance.describe()}."
             + (
                 f" A repayment: deliver it into the {k.store} store, standing at "
-                f"{obs.stores.get(k.store, 'its door')}."
+                f"{obs.stores[k.store]}."
+                if k.store and k.store in obs.stores
+                else f" A repayment to {k.store}, which no longer exists: deliver it to "
+                f"{k.recipient} instead."
                 if k.store
                 else ""
             )
@@ -131,6 +135,8 @@ def turn_prompt(obs: Observation) -> str:
             lines.append("Sharing surplus food at the market has become a local custom.")
         if public["ballot"] and not obs.voted:
             lines.append("Vote today on a 1–5 wood allowance. A majority turnout sets the median.")
+    if obs.rules_version >= 4:
+        lines += _groups_and_help(obs)
     if obs.active_events:
         lines.append("Conditions: " + " ".join(e.public_description for e in obs.active_events))
     if obs.visible_stock:
@@ -184,6 +190,46 @@ def turn_prompt(obs: Observation) -> str:
             lines.append(f"- tick {e.tick}: {e.message}{mark}")
     lines += ["", "Choose your next action by calling one tool."]
     return "\n".join(lines)
+
+
+def _groups_and_help(obs: Observation) -> list[str]:
+    """Rules version 4: my group, its store and ration, and asking others for help."""
+    me = obs.me
+    names = {p.id: p.name for p in obs.citizens} | {me.id: me.name}
+    lines = ["", "Your group:"]
+    g = obs.my_group
+    if g is None:
+        lines.append("- You belong to no group, so you have no store to draw from.")
+    else:
+        leader = "you" if g.leader == me.id else names.get(g.leader, g.leader)
+        place = obs.places[g.store_door].name if g.store_door in obs.places else g.store_door
+        lines.append(
+            f"- You belong to {g.name}, led by {leader}. Its food store is at {place} "
+            f"({g.store_door}) and holds {g.store_food} food. Each member may draw "
+            f"{g.ration_per_day} food a day there; you have drawn {me.drawn_today} today."
+        )
+        until = g.barred.get(me.id, 0)
+        if until > obs.tick:
+            lines.append(f"- You are barred from the store until tick {until}.")
+    per_day = (
+        "one request a day"
+        if HELP_REQUESTS_PER_DAY == 1
+        else (f"{HELP_REQUESTS_PER_DAY} requests a day")
+    )
+    lines.append(
+        f"Asking for help: you may ask one villager for food ({per_day}), and not someone "
+        f"who refused you in the last {REFUSED_DAYS} days."
+    )
+    for r in obs.my_help_requests:
+        state = "answered" if r.answered else "no answer yet"
+        lines.append(
+            f"- You asked {names.get(r.helper, r.helper)} for {r.food} food at tick {r.tick} "
+            f"({state})."
+        )
+    if obs.refused_me:
+        who = ", ".join(names.get(cid, cid) for cid in obs.refused_me)
+        lines.append(f"- Refused you lately: {who}.")
+    return lines
 
 
 def _recall(obs: Observation) -> list[str]:

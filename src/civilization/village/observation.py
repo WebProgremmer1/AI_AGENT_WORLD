@@ -7,7 +7,6 @@ from civilization.village.memory import Recall
 from civilization.village.model import (
     Citizen,
     Contract,
-    Group,
     HelpRequest,
     Job,
     Message,
@@ -38,6 +37,21 @@ class PublicCitizen(BaseModel):
     distance: int
 
 
+class GroupView(BaseModel):
+    """What a member knows of their own group: its store, ration and who is barred. The
+    leader's private case notes (unseen losses, cases, accusations) are not included."""
+
+    id: str
+    name: str
+    purpose: str
+    leader: str
+    members: list[str]
+    store_food: int
+    store_door: str  # building id where the store is kept
+    ration_per_day: int
+    barred: dict[str, int] = {}  # citizen -> tick when barring ends
+
+
 class Observation(BaseModel):
     tick: int
     day: int
@@ -63,7 +77,7 @@ class Observation(BaseModel):
     active_events: list[EnvironmentEvent] = []  # public conditions everyone knows about
     recall: Recall | None = None  # my retrieved memories and beliefs (set before deciding)
     rules_version: int = 4  # which rule set this village runs under
-    my_group: Group | None = None  # my group, its store and ration (rules version 4)
+    my_group: GroupView | None = None  # my group, its store and ration (rules version 4)
     stores: dict[str, str] = {}  # group id -> building id of its food store (rules version 4)
     my_help_requests: list[HelpRequest] = []  # open, or made today (rules version 4)
     refused_me: list[str] = []  # who refused my requests for help lately (rules version 4)

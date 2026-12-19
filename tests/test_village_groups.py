@@ -177,3 +177,59 @@ def test_group_actions_are_llm_tools():
     assert isinstance(
         parse_decision(ToolCall(id="2", name="draw_ration", arguments={})).action, DrawRation
     )
+
+
+def test_observation_shows_a_narrow_view_of_my_group():
+    """A member sees their group's name, leader, store and ration, never the leader's
+    private case notes (unseen losses, cases, accusations)."""
+    e = default_engine(load_village("three_citizens"))
+    e.rules_version = 4
+    g = e.village.groups["emma_table"]
+    g.unseen_losses, g.cases = [5], [4]
+    mine = e.observe("arthur").my_group
+    assert (mine.id, mine.leader, mine.store_door) == ("emma_table", g.leader, g.store_door)
+    assert (mine.store_food, mine.ration_per_day, mine.barred) == (
+        g.store_food,
+        g.ration_per_day,
+        g.barred,
+    )
+    assert mine.name == g.name and mine.members == g.members
+    dumped = mine.model_dump()
+    for private in ("unseen_losses", "cases", "accusations", "history"):
+        assert private not in dumped
+
+
+def test_v4_turn_prompt_tells_villagers_about_their_group_and_help():
+    from civilization.village.model import HelpRequest
+    from civilization.village.prompts import turn_prompt
+
+    e = default_engine(load_village("three_citizens"))
+    e.rules_version = 4
+    v = e.village
+    g = v.groups["emma_table"]
+    g.store_food, g.barred["arthur"] = 6, 90
+    e._log("help_refused", "oliver", "Oliver refused to help Arthur.", target="arthur", food=1)
+    v.help_requests.append(HelpRequest(id=1, asker="arthur", helper="emma", food=2, tick=0))
+    text = turn_prompt(e.observe("arthur"))
+    assert "Your group:" in text
+    assert g.name in text and "led by Emma" in text
+    assert f"store is at {v.buildings[g.store_door].name} ({g.store_door})" in text
+    assert "holds 6 food" in text and f"{g.ration_per_day} food a day" in text
+    assert "barred from the store until tick 90" in text
+    assert "asked Emma for 2 food at tick 0 (no answer yet)" in text
+    assert "Refused you lately: Oliver" in text
+    assert "one request a day" in text and "refused you in the last 2 days" in text
+
+
+def test_v3_turn_prompt_is_unchanged():
+    import hashlib
+
+    from civilization.village.prompts import turn_prompt
+
+    e = default_engine(load_village("ten_citizens"))
+    e.rules_version = 3
+    e.run(50)
+    text = turn_prompt(e.observe("emma"))
+    assert "Your group" not in text
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    assert digest == "e13d3710a384adde9fea5e19b823c7430fb477585dd07d6df5ce0efcb5f60e23"

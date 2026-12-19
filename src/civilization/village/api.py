@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
-from civilization.village.events import HIDDEN_EVENT_TYPES
+from civilization.village.events import Event, hidden_in_feed
 from civilization.village.metrics import village_metrics
 from civilization.village.model import Village
 from civilization.village.runner import VillageRunner
@@ -22,6 +22,14 @@ from civilization.village.saves import list_saves, read_save, write_save
 from civilization.village.world_events import EventRequest
 
 STATIC_DIR = Path(str(resources.files("civilization.village").joinpath("static")))
+
+
+RECENT_PER_GROUP = 10
+
+
+def _row(e: Event) -> dict:
+    """An event as the page sees it, with whether it is hidden from villagers."""
+    return {**e.model_dump(), "hidden": hidden_in_feed(e.type)}
 
 
 class SpeedRequest(BaseModel):
@@ -73,7 +81,7 @@ def create_village_app(
         with runner.lock:
             log = runner.engine.events  # ids only increase, so find the cursor by bisection
             start = max(bisect_right(log, since, key=lambda e: e.id), len(log) - limit)
-            new = [{**e.model_dump(), "hidden": e.type in HIDDEN_EVENT_TYPES} for e in log[start:]]
+            new = [_row(e) for e in log[start:]]
             last = log[-1].id if log else 0
         return {"events": new, "last_id": last}
 
@@ -81,6 +89,18 @@ def create_village_app(
     def groups() -> dict:
         with runner.lock:
             eng = runner.engine
+            gs = sorted(eng.village.groups.values(), key=lambda g: g.id)
+            recent: dict[str, list[Event]] = {g.id: [] for g in gs}
+            history = {g.id: set(g.history) for g in gs}
+            open_ = set(recent)
+            for e in reversed(eng.events):  # newest first; stop once every group has ten
+                if not open_:
+                    break
+                for gid in list(open_):
+                    if e.data.get("group") == gid or e.id in history[gid]:
+                        recent[gid].append(e)
+                        if len(recent[gid]) == RECENT_PER_GROUP:
+                            open_.discard(gid)
             return {
                 "groups": [
                     {
@@ -91,13 +111,9 @@ def create_village_app(
                         "members": list(g.members),
                         "store_food": g.store_food,
                         "barred": dict(g.barred),
-                        "recent": [
-                            e.model_dump()
-                            for e in eng.events
-                            if e.data.get("group") == g.id or e.id in g.history
-                        ][-10:],
+                        "recent": [_row(e) for e in reversed(recent[g.id])],
                     }
-                    for g in sorted(eng.village.groups.values(), key=lambda g: g.id)
+                    for g in gs
                 ]
             }
 

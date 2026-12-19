@@ -43,7 +43,7 @@ from civilization.village.dilemmas import Dilemma, Option, scripted_answer
 from civilization.village.events import Event
 from civilization.village.memory import BeliefDraft, MemoryBook, MemoryRecord, ReflectionContext
 from civilization.village.model import Citizen, Items, Message, TradeOffer, Village
-from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
+from civilization.village.observation import GroupView, Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
 from civilization.village.policy import Policy, RoutinePolicy
 from civilization.village.relationships import RelationshipBook, label
@@ -66,6 +66,7 @@ NEARBY_TILES = 3
 CONVERSATION_LENGTH = 10
 KNOWLEDGE_FIRST = {"theft", "ruling"}  # memory tags (justice events carry "theft") shown first
 KNOWLEDGE_LIMIT = 15
+_GROUP_VIEW = set(GroupView.model_fields)
 
 
 POSE_FIELDS = {"subject", "group", "amount", "about_event"}
@@ -298,7 +299,9 @@ class VillageEngine:
         group = v.group_of(cid) if self.rules_version >= 4 else None
         return Observation(
             rules_version=self.rules_version,
-            my_group=group.model_copy(deep=True) if group else None,
+            my_group=GroupView.model_validate(group.model_dump(include=_GROUP_VIEW))
+            if group
+            else None,
             stores={g.id: g.store_door for g in v.groups.values()}
             if self.rules_version >= 4
             else {},

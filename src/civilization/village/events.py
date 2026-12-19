@@ -5,6 +5,14 @@ from pydantic import BaseModel
 # Events that happen in the world but that nobody sees merely by watching the log: the
 # actor remembers them, and others learn of them only by witnessing or discovering.
 HIDDEN_EVENT_TYPES = {"food_stolen"}
+# The engine's own bookkeeping of choices put to villagers: in the feed, but not something
+# that happened in the village, so the page shows it as hidden too.
+DILEMMA_EVENT_TYPES = {"dilemma_posed", "dilemma_answered", "dilemma_expired", "dilemma_failed"}
+
+
+def hidden_in_feed(event_type: str) -> bool:
+    """Whether the player-facing feed flags this event `hidden: true`."""
+    return event_type in HIDDEN_EVENT_TYPES or event_type in DILEMMA_EVENT_TYPES
 
 
 class Event(BaseModel):
