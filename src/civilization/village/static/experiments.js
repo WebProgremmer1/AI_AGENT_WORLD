@@ -1,3 +1,19 @@
+let presetDays = null;
+$("delay").addEventListener("input", () => { presetDays = null; });
+for (const id of ["early","established"]) {
+  $(id).onclick = () => {
+    $("exp-type").value = "drought";
+    $("exp-type").dispatchEvent(new Event("change"));
+    $("exp-severity").value = "severe";
+    $("exp-days").value = 7;
+    const days = id === "early" ? 0 : 5;
+    presetDays = days;
+    $("run-days").value = days+7;
+    $("delay").value = days*(state.snap?.ticks_per_day || 40)+1;
+    setStatus("Seven-day severe drought selected. Apply it live or compare from a save.");
+  };
+}
+
 // Both branches run on the server. The live clock and the original save stay untouched.
 $("fork").addEventListener("submit", async event => {
   event.preventDefault();
@@ -6,7 +22,9 @@ $("fork").addEventListener("submit", async event => {
   $("compare").disabled = true;
   box.textContent = "Running two scripted villages…";
   const request = {
-    delay: Number($("delay").value), source, prefix: $("prefix").value.trim(), days: Number($("run-days").value),
+    delay: presetDays === null ? Number($("delay").value) :
+      1+presetDays*Number($("save-list").selectedOptions[0].dataset.ticks || 40),
+    source, prefix: $("prefix").value.trim(), days: Number($("run-days").value),
     event: {type: $("exp-type").value, severity: $("exp-severity").value,
             duration_days: Number($("exp-days").value)},
   };
@@ -15,15 +33,37 @@ $("fork").addEventListener("submit", async event => {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(request),
     });
     const [a,b] = result.runs;
-    const labels = {stone:"Stone",pantry:"Pantry",food:"Food", wood:"Wood", tools:"Tools", forest:"Forest stock",
+    const labels = {stone:"Stone",pantry:"Pantry stock",pantry_meals:"Pantry meals served",food:"Food", wood:"Wood", tools:"Tools", forest:"Forest stock",
       trades:"Trades", hungry_days:"Hungry citizen-days", kept:"Promises kept",
       broken:"Promises broken", job_changes:"Job changes", trust:"Total trust"};
     const rows = Object.entries(labels).map(([k, label]) => {
       const d = b.figures[k] - a.figures[k];
       return [label, a.figures[k], b.figures[k], d > 0 ? "+" + d : d];
     });
+    const span = result.exposure;
+    const details = span ? ` · ${request.event.severity} · ${request.event.duration_days} days · ${span.observed} of ${span.requested} ticks observed` : " · permanent";
     const description = `${source} · ticks ${result.start}–${result.end} · ${request.event.type} from tick ${result.start + request.delay}`;
-    box.replaceChildren(el("p", description), table(["Measure", a.name, b.name, "Change"], rows));
+    box.replaceChildren(el("p", description+details), table(["Measure", a.name, b.name, "Change"], rows));
+    if (span?.truncated) {
+      const warning = el("p", "The comparison ended before the event finished. ", "error");
+      if (span.required_days <= Number($("run-days").max)) {
+        const extend = el("button", `Prepare ${span.required_days}-day run`);
+        extend.onclick = () => {
+          $("run-days").value = span.required_days;
+          $("prefix").value = request.prefix.slice(0,27)+"-full";
+          presetDays = null;
+          $("delay").value = request.delay;
+          $("exp-type").value = request.event.type;
+          $("exp-type").dispatchEvent(new Event("change"));
+          $("exp-severity").value = request.event.severity;
+          $("exp-days").value = request.event.duration_days;
+          $("save-list").value = source;
+          $("compare").focus();
+        };
+        warning.append(extend);
+      } else warning.append("Use a shorter delay or duration to fit within 12 days.");
+      box.prepend(warning);
+    }
     await refreshSaves();
     $("save-list").value = source;
   } catch (err) { box.textContent = err.message; }

@@ -190,12 +190,36 @@ function spread(pos) {
   }
   offset.crowded = new Set(Object.values(byTile).filter((ids) => ids.length > 1).flat());
   offset.rank = Object.fromEntries(Object.values(byTile).flatMap((ids) => ids.map((id, i) => [id, i])));
+  // Neighbours can spill onto one another even when their tiles differ.
+  // Search outwards from each preferred position in the rendered frame.
+  const placed = [];
+  for (const {id} of state.snap.citizens) {
+    const r = offset.crowded.has(id) ? 11 : 14;
+    const x = (pos[id].x+.5)*TILE, y = (pos[id].y+.5)*TILE;
+    const fits = (a,b) => a >= r+1 && b >= r+1 && a <= canvas.width-r-1 &&
+      b <= canvas.height-r-1 && placed.every(p => Math.hypot(a-p.x,b-p.y) >= p.r+r+2);
+    let a = x+offset[id], b = y+offset.y[id];
+    if (!fits(a,b)) {
+      search: for (let ring=1; ring<=8; ring++) {
+        for (let i=0; i<8*ring; i++) {
+          const angle = i*Math.PI/(4*ring);
+          const u = x+ring*30*Math.cos(angle), v = y+ring*30*Math.sin(angle);
+          if (fits(u,v)) { a=u; b=v; break search; }
+        }
+      }
+    }
+    offset[id] = a-x;
+    offset.y[id] = b-y;
+    placed.push({id,x:a,y:b,r});
+  }
+  offset.markers = placed;
   return offset;
 }
 
 function drawCitizens(now) {
   const pos = citizenPositions(now);
   const offset = spread(pos);
+  state.markers = offset.markers;
   for (const c of state.snap.citizens) {
     const cx = pos[c.id].x * TILE + TILE / 2 + offset[c.id], cy = pos[c.id].y * TILE + TILE / 2 + offset.y[c.id];
     if (state.selected === c.id) {
@@ -208,14 +232,24 @@ function drawCitizens(now) {
     ctx.strokeStyle = "#22301e"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#fff";
-    ctx.font = "700 14px Georgia, serif";
+    const peers = state.snap.citizens.filter(p => p.name[0] === c.name[0]);
+    let label = c.name[0];
+    if (peers.length > 1) {
+      label = c.name.slice(0,2);
+      if (peers.filter(p=>p.name.startsWith(label)).length > 1)
+        label = c.name[0]+(peers.indexOf(c)+1);
+    }
+    ctx.font = label.length > 1 ? "700 11px sans-serif" : "700 14px Georgia, serif";
     ctx.textAlign = "center";
-    ctx.fillText(c.name[0], cx, cy + 5);
+    ctx.fillText(label, cx, cy + 4, radius*1.7);
     if (c.activity !== "idle" && offset.size[c.id] <= 2) {
       ctx.font = "12px 'Avenir Next', sans-serif";
       ctx.fillStyle = "#22301e";
       const below = crowded && offset.rank[c.id] % 2 === 1;
-      ctx.fillText(ACTIVITY[c.activity], cx, below ? cy + 26 : cy - 18);
+      const baseline = below ? cy+26 : cy-18;
+      const clear = offset.markers.every(p => p.id === c.id ||
+        Math.abs(p.x-cx) > p.r+28 || Math.abs(p.y-baseline+5) > p.r+6);
+      if (clear) ctx.fillText(ACTIVITY[c.activity], cx, baseline);
     }
   }
   ctx.lineWidth = 1;
@@ -277,6 +311,7 @@ function updateHeader(snap) {
   const life = snap.community;
   $("village-life").textContent = [
     `Pantry · ${life.pantry} food`, life.sharing_custom ? `Sharing custom · ${life.contributors} donors` : null,
+    life.storm ? "Workshop closed · repair with 2 wood or 1 stone" : null,
     life.sheltered ? "Winter shelter built" : null,
     life.ballot ? `Forest vote open · ${life.votes} ballots` : null,
     ...life.technologies
@@ -511,6 +546,7 @@ async function refreshSaves() {
     const options = saves.map((s) => {
       const o = el("option", `${s.name} (day ${s.day}, tick ${s.tick})`);
       o.value = s.name;
+      o.dataset.ticks = s.ticks_per_day;
       return o;
     });
     if (!options.length) { const o = el("option", "(none yet)"); o.value = ""; options.push(o); }
@@ -577,7 +613,9 @@ async function refreshMetrics(snap) {
     block("Distribution", distribution),
     block("By job", jobs),
     block("Actual exchanges", exchanges, el("p", `${m.gifts.length} gift${m.gifts.length === 1 ? "" : "s"} given`, "hint")),
-    block("Stocks and hunger", stocks, el("p", `Totals: ${m.totals.food} food, ${m.totals.wood} wood, ${m.totals.tools} tools; forest ${m.woodlot_stock} wood`, "hint")),
+    block("Stocks and hunger", stocks,
+      el("p", `${m.pantry_meals} pantry meals served · ${snap.community.pantry} shared food · ${Object.values(m.hungry_days).reduce((a,b)=>a+b,0)} missed meals`, "hint"),
+      el("p", `Combined food covers ${((m.totals.food+snap.community.pantry)/Math.max(1,snap.population*snap.community.meal_cost)).toFixed(1)} days at current daily rations if shared evenly.`, "hint"), el("p", `Totals: ${m.totals.food} food, ${m.totals.wood} wood, ${m.totals.tools} tools; forest ${m.woodlot_stock} wood`, "hint")),
     block("Relationship changes", changes),
   );
 }
@@ -594,7 +632,8 @@ function addToFeed(events, snap) {
     const kind = !e.success ? "failed" : ENV.has(e.type) ? "env" : TALK.has(e.type) ? "talk" : TRADE.has(e.type) ? "trade" : OFFER.has(e.type) ? "offer" : "";
     const li = el("li", undefined, kind);
     const day = Math.floor(e.tick / snap.ticks_per_day);
-    li.append(el("time", `d${day} t${e.tick % snap.ticks_per_day}`), e.message);
+    const detail = e.type === "voted" ? ` ${e.data.limit} wood per day. ${e.summary}` : "";
+    li.append(el("time", `d${day} t${e.tick % snap.ticks_per_day}`), e.message+detail);
     state.feed.unshift(li);
   }
   state.feed.length = Math.min(state.feed.length, 80);
@@ -686,6 +725,9 @@ $("exp-form").addEventListener("submit", async (event) => {
 });
 $("save").addEventListener("click", async () => {
   try {
+    const name = $("save-name").value.trim();
+    if (name && [...$("save-list").options].some(o => o.value === name) &&
+        !window.confirm(`Replace save “${name}”? Its current state will be overwritten.`)) return;
     const r = await api("/api/save", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: $("save-name").value.trim() }),
@@ -715,12 +757,18 @@ canvas.addEventListener("click", (event) => {
   const rect = canvas.getBoundingClientRect();
   const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
   const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
-  const pos = citizenPositions(performance.now());
-  const offset = spread(pos);
-  const distance = c => Math.hypot(pos[c.id].x * TILE + TILE / 2 + offset[c.id] - x,
-                                 pos[c.id].y * TILE + TILE / 2 + offset.y[c.id] - y);
-  const hit = state.snap.citizens.filter(c => distance(c) < 16).sort((a,b) => distance(a)-distance(b))[0];
-  if (hit) select(hit.id);
+  // Hit-test the frame the user saw, even during a glide.
+  const hits = (state.markers || []).filter(p => Math.hypot(p.x-x,p.y-y) <= p.r+2);
+  const chooser = $("marker-choice");
+  chooser.hidden = hits.length < 2;
+  if (hits.length === 1) select(hits[0].id);
+  if (!chooser.hidden) {
+    chooser.replaceChildren(...hits.map(p => {
+      const button = el("button", citizenName(p.id));
+      button.onclick = () => { chooser.hidden = true; select(p.id); };
+      return button;
+    }));
+  }
 });
 
 refresh();

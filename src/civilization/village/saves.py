@@ -115,6 +115,7 @@ def list_saves(directory: Path) -> list[dict]:
                     "name": path.stem,
                     "tick": village["tick"],
                     "day": village["tick"] // tpd,
+                    "ticks_per_day": tpd,
                     "saved_at": data.get("saved_at", ""),
                     "policy_mode": data.get("policy_mode", ""),
                 }

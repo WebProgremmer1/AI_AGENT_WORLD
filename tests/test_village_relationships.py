@@ -124,3 +124,15 @@ def test_relationships_reach_the_prompt_and_inspector():
     assert details["toward"]["label"] == "acquaintance"
     assert details["from"]["trust"] == 3
     assert details["toward"]["history"][0]["reason"]
+
+
+def test_trade_credit_uses_job_at_exchange_even_after_retraining():
+    from civilization.village.relationships import RelationshipBook
+
+    e = traded()
+    event = events_of(e, "trade_accepted")[0]
+    e.village.citizens["emma"].occupation = "toolmaker"
+    assert not e.relationships.apply_event(event, e.village)
+    rebuilt = RelationshipBook()
+    rebuilt.apply_event(event, e.village)
+    assert rebuilt.get("arthur", "emma").respect == 2

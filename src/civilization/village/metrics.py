@@ -118,6 +118,7 @@ def village_metrics(engine: "VillageEngine") -> dict:
         "offers_by_status": by_status,
         "exchanges": exchanges,
         "gifts": gifts,
+        "pantry_meals": sum(e.type == "pantry_meal" for e in engine.events),
         "hungry_days": hungry,
         "stocks": {cid: dict(c.inventory) for cid, c in sorted(v.citizens.items())},
         "totals": {

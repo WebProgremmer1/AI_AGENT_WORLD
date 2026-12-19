@@ -36,8 +36,7 @@ def test_compare_two_fresh_branches_and_continue(tmp_path):
                 assert data["events"] == [x.model_dump() for x in e.events]
 
 
-def test_replay_handles_new_policy_and_detects_source_changes(tmp_path):
-    import pytest
+def test_replay_handles_new_policy_and_preserves_source(tmp_path):
 
     e = default_engine()
     write_save(e, tmp_path, "v0")
@@ -47,5 +46,18 @@ def test_replay_handles_new_policy_and_detects_source_changes(tmp_path):
     assert replay(tmp_path, "trial-event")["tick"] == 80
     e.step()
     write_save(e, tmp_path, "v0")
-    with pytest.raises(ValueError, match="changed"):
-        replay(tmp_path, "trial-event")
+    for name in ("trial-event", "trial-base"):
+        assert replay(tmp_path, name)["tick"] == 80
+
+
+def test_comparison_reports_observed_ticks_and_length_for_full_event(tmp_path):
+    write_save(default_engine(), tmp_path, "v0")
+    with TestClient(create_village_app(saves_dir=tmp_path)) as client:
+        req = PAIR | {"days": 1, "delay": 40, "event": PAIR["event"] | {"duration_days": 10}}
+        exposure = client.post("/api/compare", json=req).json()["exposure"]
+        assert exposure == dict(observed=1, requested=400, required_days=11, truncated=True)
+        req.update(days=exposure["required_days"], prefix="full")
+        result = client.post("/api/compare", json=req).json()
+        assert result["exposure"]["observed"] == 400
+        assert not result["exposure"]["truncated"]
+        assert replay(tmp_path, "full-event")["tick"] == 440

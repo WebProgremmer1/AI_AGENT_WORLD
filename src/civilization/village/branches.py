@@ -1,7 +1,10 @@
 """Two independent scripted continuations of the same saved tick."""
 
+import gzip
+import hashlib
 import json
 import os
+import re
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,7 +15,7 @@ from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
 from civilization.village.model import Village
 from civilization.village.saves import check_name, engine_state, read_save, restore_engine
-from civilization.village.world_events import EventRequest
+from civilization.village.world_events import PERMANENT, EventRequest
 
 
 class Comparison(BaseModel):
@@ -32,6 +35,7 @@ def summary(engine: VillageEngine, since: int) -> dict:
         "tools": metrics["totals"]["tools"],
         "stone": metrics["totals"].get("stone", 0),
         "pantry": engine.village.pantry,
+        "pantry_meals": sum(e.type == "pantry_meal" for e in events),
         "forest": engine.village.woodlot_stock,
         "trades": sum(e.type == "trade_accepted" for e in events),
         "hungry_days": sum(e.type == "went_hungry" for e in events),
@@ -57,6 +61,11 @@ def compare(directory: Path, request: Comparison) -> dict:
     paths = [directory / f"{n}.json" for n in names]
     if any(p.exists() for p in paths):
         raise FileExistsError("choose a new prefix to keep existing saves")
+    # Share one immutable, compressed parent across both runs and repeated forks.
+    payload = json.dumps(source).encode()
+    key = hashlib.sha256(payload).hexdigest()
+    parents = directory / ".parents"
+    parents.mkdir(exist_ok=True)
     results = []
     with TemporaryDirectory(dir=directory) as temp:
         for name, event in zip(names, (None, treatment), strict=True):
@@ -64,6 +73,7 @@ def compare(directory: Path, request: Comparison) -> dict:
             restore_engine(engine, deepcopy(source))
             engine.branch = {
                 "source": request.source,
+                "snapshot": key,
                 "saved_at": source.get("saved_at"),
                 "source_policy": source.get("policy_mode"),
                 "policy": "mock",
@@ -75,10 +85,16 @@ def compare(directory: Path, request: Comparison) -> dict:
             }
             since = len(engine.events)
             if event:
-                engine.schedule_event(event)
+                scheduled = engine.schedule_event(event)
             engine.run(ticks)
             results.append({"name": name, "figures": summary(engine, since)})
             (Path(temp) / name).write_text(json.dumps(engine_state(engine)))
+        parent = Path(temp) / "parent"
+        parent.write_bytes(gzip.compress(payload, compresslevel=3))
+        try:
+            os.link(parent, parents / key)
+        except FileExistsError:
+            pass
         os.link(Path(temp) / names[0], paths[0])
         try:
             os.link(Path(temp) / names[1], paths[1])
@@ -86,7 +102,20 @@ def compare(directory: Path, request: Comparison) -> dict:
             if paths[0].samefile(Path(temp) / names[0]):
                 paths[0].unlink()
             raise
-    return {"start": start, "end": start + ticks, "runs": results}
+    duration = treatment.duration_days * v.rules.ticks_per_day
+    available = start + ticks + 1 - scheduled.start_tick
+    exposure = (
+        None
+        if treatment.type in PERMANENT
+        else {
+            "observed": min(available, scheduled.end_tick - scheduled.start_tick),
+            "requested": duration,
+            "required_days": (scheduled.start_tick - start + duration - 2) // v.rules.ticks_per_day
+            + 1,
+            "truncated": available < min(duration, scheduled.end_tick - scheduled.start_tick),
+        }
+    )
+    return {"start": start, "end": start + ticks, "runs": results, "exposure": exposure}
 
 
 def replay(directory: Path, name: str) -> dict:
@@ -101,7 +130,16 @@ def replay(directory: Path, name: str) -> dict:
     branch = saved.get("branch")
     if not branch or branch["end"] != saved["village"]["tick"]:
         raise ValueError("select an original comparison result")
-    source = read_save(directory, branch["source"])
+    key = branch.get("snapshot")
+    if key is None:  # legacy comparisons still reference the named source
+        source = read_save(directory, branch["source"])
+    else:
+        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key):
+            raise ValueError("invalid parent snapshot id")
+        payload = gzip.decompress((directory / ".parents" / key).read_bytes())
+        if hashlib.sha256(payload).hexdigest() != key:
+            raise ValueError("damaged parent snapshot")
+        source = json.loads(payload)
     if source.get("saved_at") != branch["saved_at"] or source["village"]["tick"] != branch["start"]:
         raise ValueError("the source save has changed")
     actions = deque(saved["decisions"][branch["decision_start"] :])
@@ -123,6 +161,14 @@ def replay(directory: Path, name: str) -> dict:
         engine.schedule_event(EventRequest.model_validate(branch["event"]))
     engine.run(branch["end"] - branch["start"])
     actual = engine_state(engine)
+    # Pre-snapshot branches did not record these fields. Compare exactly
+    # the schema they recorded without excluding any modern replay fields.
+    if key is None and "fed_days" not in saved["village"]:
+        actual["village"].pop("fed_days")
+        for citizen in actual["village"]["citizens"].values():
+            citizen.pop("return_job")
+        for offer in actual["village"]["offers"].values():
+            offer.pop("occupations")
     for field in ("village", "events", "decisions", "memory"):
         if saved[field] != actual[field]:
             raise ValueError(f"recorded {field} did not match the replay")

@@ -164,12 +164,19 @@ class VillageEngine:
                     distance=v.distance(cid, o.id),
                 )
             )
-        received = [m for m in v.messages if m.recipient == cid and m.deliver_tick <= v.tick]
-        talk = [
-            m
-            for m in v.messages
-            if (m.sender == cid or m.recipient == cid) and m.deliver_tick <= v.tick
-        ]
+        # Message ids increase in delivery order. Read only the tail needed
+        # for this conversation, including every unseen incoming message.
+        talk, received = [], []
+        for m in reversed(v.messages):
+            if len(talk) >= CONVERSATION_LENGTH and m.id <= me.seen_message_id:
+                break
+            if m.deliver_tick <= v.tick and cid in (m.sender, m.recipient):
+                if len(talk) < CONVERSATION_LENGTH:
+                    talk.append(m)
+                if m.recipient == cid and m.id > me.seen_message_id:
+                    received.append(m)
+        talk.reverse()
+        received.reverse()
         offers = v.offers.values()
         mine = []
         for event in reversed(self.events):
@@ -207,14 +214,16 @@ class VillageEngine:
             rules=v.rules.model_copy(),
             jobs={n: j.model_copy(deep=True) for n, j in v.jobs.items()},
             relationships={
-                other: rel.model_copy(update={"history": rel.history[-3:]}, deep=True)
+                other: rel.model_copy(
+                    update={"history": [h.model_copy() for h in rel.history[-3:]]}
+                )
                 for other, rel in self.relationships.toward(cid).items()
             },
             active_events=[e.model_copy(deep=True) for e in active(v.environment)],
             recent_results=[e.model_copy(deep=True) for e in mine],
             citizens=others,
-            new_messages=[m.model_copy() for m in received if m.id > me.seen_message_id],
-            conversation=[m.model_copy() for m in talk[-CONVERSATION_LENGTH:]],
+            new_messages=[m.model_copy() for m in received],
+            conversation=[m.model_copy() for m in talk],
             offers_for_me=[
                 o.model_copy(deep=True)
                 for o in offers
@@ -263,7 +272,10 @@ class VillageEngine:
             "height": v.height,
             "forest_limit": v.rules.forest_limit,
             "training_ticks": v.rules.training_ticks,
-            "community": v.community(),
+            "community": v.community()
+            | {
+                "meal_cost": v.rules.daily_food + int(v.winter and not v.sheltered),
+            },
             "population": len(v.citizens),
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
@@ -372,6 +384,11 @@ class VillageEngine:
                     )
                 ):
                     old = c.occupation
+                    c.return_job = (
+                        old
+                        if job.product == "food" and self.village.jobs[old].product != "food"
+                        else None
+                    )
                     c.occupation = act.training_for
                     self._log(
                         "trained",
@@ -428,6 +445,7 @@ class VillageEngine:
 
     def _day_boundary(self, order: list[str]) -> None:
         v, r = self.village, self.village.rules
+        v.fed_days += 1
         for cid in order:
             c = v.citizens[cid]
             c.messages_sent_today = 0
@@ -444,6 +462,7 @@ class VillageEngine:
                 c.needs.hunger = max(0, c.needs.hunger - r.hunger_step)
                 self._log("daily_meal", c.id, f"{c.name} ate the daily meal.", food=-meal)
             else:
+                v.fed_days = 0
                 c.needs.hunger = min(100, c.needs.hunger + r.hunger_step)
                 self._log(
                     "went_hungry",
@@ -887,6 +906,7 @@ class VillageEngine:
             proposer = v.citizens[offer.proposer]
             self._transfer(proposer, c, offer.gives)  # validated above, so both sides succeed
             self._transfer(c, proposer, offer.requests)
+            offer.occupations = {p.id: p.occupation for p in (c, proposer)}
             offer.status, offer.resolved_tick = "accepted", v.tick
             self._log(
                 "trade_accepted",

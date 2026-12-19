@@ -1,7 +1,7 @@
 # Milestone 4 · Agreements, comparisons and larger villages
 
 Run `uv run civilization village --village ten_citizens` or use `twenty_citizens`.
-Both maps are 22 × 15. The smaller villages retain their original scripted economy.
+Both maps are 22 × 15. The three-person village retains its original scripted economy.
 The expanded files enable these rules in TOML.
 
 * A citizen may offer future goods for an optional advance. Only the named recipient
@@ -73,6 +73,37 @@ The chronicle uses actual ledger entries. Linked trade notes travel through the 
 bounded message channel. The graph only displays nonzero trust scores.
 
 Run `uv run civilization village-replay trial-event` to check a comparison using the
-recorded actions. Keep the source save and the original comparison result unchanged.
+recorded actions.
+New comparisons store a compressed parent in `saves/.parents`. Keep this directory
+with your saves when moving them. Overwriting the source no longer changes playback.
+Older comparisons still need their original named source. Keep the branch result itself
+unchanged and save further play under a new name.
 Replay checks the world, decisions, event log, memory and relationship histories. It
 does not contact a model or change the live server. Full ledgers grow with run length.
+
+
+## Playtest changes
+
+For the five-, ten- and twenty-person villages, a toolmaker with no tools can trade
+one spare food for one wood, keeping a meal in reserve. Food producers request tools
+only if the job benefits. Citizens withdraw offers they cannot supply. In larger settlements
+a refusal delays another request to that partner, with an extra day for optional tools.
+Trade notes specify goods, place and deadline. In the five-person village residents confirm
+meetings from home to avoid missing work. In larger villages they can also confirm on site.
+
+A lender with negative trust declines another advance. A promise requiring no advance is
+still possible. The exchange records each person's occupation so later training cannot
+change the respect earned by a trade.
+
+After two days when everyone ate, former specialists with at least five food and low hunger
+can train back one at a time. Missing roles take priority once drought ends. During storms,
+cutters can resume supplying wood, and volunteers can repair a workshop without a builder.
+Forest ballots consider remaining stock, regrowth, demand and damage. The feed shows why
+each resident voted.
+
+Use either severe drought preset to compare a seven-day shock starting immediately or
+after five days. The comparison displays observed ticks and offers a longer run when the
+full interval fits within twelve days. The food estimate assumes equal sharing at current
+daily rations. Unequal distribution can still cause missed meals.
+
+Run `uv run pytest -q` to repeat regression tests. The canvas test uses Node when available.

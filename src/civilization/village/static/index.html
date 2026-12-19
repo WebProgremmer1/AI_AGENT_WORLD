@@ -33,11 +33,17 @@
       <div class="map-frame">
         <canvas id="map" width="672" height="480" aria-label="Top-down village map. Click a citizen to inspect them."></canvas>
       </div>
+      <div id="marker-choice" role="group" aria-label="Choose a resident" hidden></div>
       <p id="village-life" class="life"></p>
       <p id="error" class="error" role="alert" hidden></p>
       <section class="experiments" aria-labelledby="exp-title">
         <h2 id="exp-title">Experiments</h2>
         <p class="exp-note">Choose an event and its timing. Citizens decide how to respond. Arrivals and discoveries are permanent.</p>
+        <div class="exp-row">
+          <span>Severe drought presets</span>
+          <button type="button" id="early" class="quiet">Start next tick</button>
+          <button type="button" id="established" class="quiet">After five days</button>
+        </div>
         <form id="exp-form" class="exp-row">
           <label>Event
             <select id="exp-type">

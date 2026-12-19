@@ -152,3 +152,17 @@ def test_cli_starts_from_a_save(tmp_path, capsys):
     run_village("127.0.0.1", 0, ticks=1, policy="mock", load="start", saves_dir=tmp_path)
     out = capsys.readouterr().out
     assert "day 1 t01" in out
+
+
+@pytest.mark.parametrize("path", [[], [[-1, -1]], [[0, 0], [1000, 1000]]])
+def test_invalid_movement_does_not_replace_live_world(tmp_path, path):
+    saved = engine_state(played(1))
+    saved["village"]["citizens"]["emma"]["activity"] = dict(
+        type="moving", destination="forest", path=path
+    )
+    (tmp_path / "bad.json").write_text(json.dumps(saved))
+    with TestClient(create_village_app(saves_dir=tmp_path)) as client:
+        before = client.get("/api/snapshot").json()
+        assert client.post("/api/load", json={"name": "bad"}).status_code == 422
+        assert client.get("/api/snapshot").json() == before
+        assert client.post("/api/step").status_code == 200

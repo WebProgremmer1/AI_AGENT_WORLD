@@ -152,6 +152,7 @@ class TradeOffer(BaseModel):
     expires_at: int
     parent_id: str | None = None  # the offer this one counters
     resolved_tick: int | None = None
+    occupations: dict[str, str] = {}  # recorded at exchange
 
 
 class Rect(BaseModel):
@@ -221,6 +222,7 @@ class Citizen(BaseModel):
     equipped_tool_uses: int = 0
     activity: Activity = Activity()
     last_summary: str = ""
+    return_job: str | None = None
     harvested_today: int = 0
     messages_sent_today: int = 0
     seen_message_id: int = 0  # messages up to this id were shown to the policy
@@ -259,6 +261,7 @@ class Village(BaseModel):
     messages: list[Message] = []
     offers: dict[str, TradeOffer] = {}
     votes: dict[str, int] = {}
+    fed_days: int = 0
     pantry: int = Field(0, ge=0)
     contributions: dict[str, int] = {}
     sheltered: bool = False
@@ -311,6 +314,16 @@ class Village(BaseModel):
                 raise ValueError(
                     f"{c.id}: unknown job {c.occupation!r} (jobs: {sorted(self.jobs)})"
                 )
+            act = c.activity
+            if act.type == "moving":
+                dest = self.buildings.get(act.destination or "")
+                if not act.path or not dest or act.path[-1] != dest.door:
+                    raise ValueError(f"{c.id}: missing path or incorrect destination")
+                x, y = c.tile
+                for tile in act.path:
+                    if abs(tile[0] - x) + abs(tile[1] - y) != 1 or not self.walkable(tile):
+                        raise ValueError(f"{c.id}: invalid path step")
+                    x, y = tile
             if not self.walkable(c.tile):
                 raise ValueError(f"{c.id}: standing on a blocked tile {c.tile}")
         return self
@@ -327,8 +340,33 @@ class Village(BaseModel):
     def storm(self) -> bool:
         return any(e.type == "storm" and e.status == "active" for e in self.environment)
 
+    def recovery_candidate(self) -> str | None:
+        """One volunteer at a time, prioritizing missing occupations."""
+        if not self.rules.training_ticks or self.fed_days < 2:
+            return None
+        if any(e.type == "drought" and e.status == "active" for e in self.environment):
+            return None
+        people = list(self.citizens.values())
+        if any(c.activity.type == "training" for c in people):
+            return None
+        ready = [
+            c
+            for c in people
+            if c.return_job in self.jobs
+            and (not self.storm or self.jobs[c.return_job].draws_from_forest)
+            and c.count("food") >= 5
+            and c.needs.hunger < self.rules.hungry_at
+        ]
+        if not ready:
+            return None
+        return min(
+            ready, key=lambda c: (sum(p.occupation == c.return_job for p in people), c.id)
+        ).id
+
     def community(self) -> dict:
         return {
+            "recovery": self.recovery_candidate(),
+            "forest_stock": self.woodlot_stock if self.rules.council else None,
             "pantry": self.pantry,
             "sheltered": self.sheltered,
             "technologies": self.technologies[:],

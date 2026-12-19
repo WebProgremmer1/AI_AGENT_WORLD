@@ -80,6 +80,10 @@ class RelationshipBook(BaseModel):
             offer = village.offers.get(str(event.data.get("offer_id", "")))
             if offer is not None:
                 accepter, proposer = event.actor, event.target
+                # Older saves have per-dimension keys only. A processed trust
+                # entry already covers the whole exchange, including zero respect.
+                if f"{event.id}:{accepter}->{proposer}:trust" in self.processed:
+                    return []
                 for me, them, they_gave in (
                     (accepter, proposer, offer.gives),
                     (proposer, accepter, offer.requests),
@@ -88,7 +92,8 @@ class RelationshipBook(BaseModel):
                     planned.append(
                         (me, them, "trust", r.trade_trust, f"{name} completed a trade with me")
                     )
-                    product = village.job_of(them).product
+                    role = offer.occupations.get(them, village.citizens[them].occupation)
+                    product = village.jobs[role].product
                     if product and getattr(they_gave, product) > 0:
                         planned.append(
                             (

@@ -38,7 +38,11 @@ def apply(engine: "VillageEngine", c: Citizen, a: CivicAction, why: str) -> None
     if isinstance(a, Vote):
         v.votes[c.id] = a.limit
         engine._log(
-            "voted", c.id, f"{c.name} voted on the forest allowance.", summary=why, limit=a.limit
+            "voted",
+            c.id,
+            f"{c.name} voted on the forest allowance.",
+            summary=why,
+            limit=a.limit,
         )
     elif isinstance(a, Contribute):
         prior = v.community()["sharing_custom"]
