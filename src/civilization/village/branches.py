@@ -140,7 +140,7 @@ def strip_newer_fields(actual: dict, version: int) -> None:
             village.pop(key, None)
     for citizen in village["citizens"].values():
         if version < 4:
-            for key in ("group", "drawn_today"):
+            for key in ("group", "drawn_today", "theft_day"):
                 citizen.pop(key, None)
             for trait in ("greed", "honesty", "loyalty", "fairness"):
                 citizen["traits"].pop(trait, None)

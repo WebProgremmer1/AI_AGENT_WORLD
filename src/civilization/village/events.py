@@ -2,6 +2,10 @@
 
 from pydantic import BaseModel
 
+# Events that happen in the world but that nobody sees merely by watching the log: the
+# actor remembers them, and others learn of them only by witnessing or discovering.
+HIDDEN_EVENT_TYPES = {"food_stolen"}
+
 
 class Event(BaseModel):
     id: int

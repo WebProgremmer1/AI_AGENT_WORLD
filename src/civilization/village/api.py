@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
+from civilization.village.events import HIDDEN_EVENT_TYPES
 from civilization.village.metrics import village_metrics
 from civilization.village.model import Village
 from civilization.village.runner import VillageRunner
@@ -72,7 +73,7 @@ def create_village_app(
         with runner.lock:
             log = runner.engine.events  # ids only increase, so find the cursor by bisection
             start = max(bisect_right(log, since, key=lambda e: e.id), len(log) - limit)
-            new = [e.model_dump() for e in log[start:]]
+            new = [e.model_dump() for e in log[start:] if e.type not in HIDDEN_EVENT_TYPES]
             last = log[-1].id if log else 0
         return {"events": new, "last_id": last}
 

@@ -38,6 +38,7 @@ SALIENCE: dict[str, float] = {
     "help_requested": 0.6,
     "help_given": 0.85,
     "help_refused": 0.85,
+    "food_stolen": 0.9,
     "environment_started": 0.9,
     "environment_ended": 0.9,
     "message_delivered": 0.6,
@@ -51,6 +52,7 @@ SALIENCE: dict[str, float] = {
 }
 # Events nobody needs to remember: movement, waiting, bookkeeping.
 NOT_REMEMBERED = {
+    "food_missing_noticed",  # the leader's discovery is a witness memory
     "dilemma_posed",
     "dilemma_answered",
     "dilemma_expired",
@@ -195,6 +197,41 @@ class MemoryBook(BaseModel):
                 )
             )
         return made
+
+    def record_witness(
+        self,
+        cid: str,
+        event: Event,
+        evidence: Literal["saw_act", "saw_near", "discovered"],
+        content: str,
+        village: Village,
+    ) -> MemoryRecord:
+        """What one villager knows of a hidden event they saw or found out about. Only a
+        witness who saw the act learns who did it; the event log stays the truth."""
+        if cid not in village.citizens:
+            raise ValueError(f"there is no citizen {cid!r}")
+        details: dict[str, int | str] = {
+            "evidence": evidence,
+            "group": event.data.get("group", ""),
+            "food": event.data.get("food", 0),
+        }
+        if evidence == "saw_act" and event.actor:
+            details["thief"] = event.actor
+        return self._add(
+            MemoryRecord(
+                memory_id="",
+                agent_id=cid,
+                kind="episodic",
+                content=content,
+                source_event_ids=[event.id],
+                created_tick=village.tick,
+                participants=[event.actor] if "thief" in details and event.actor else [],
+                tags=["food", "theft"],
+                salience=0.9,
+                provenance="personally_observed",
+                details=details,
+            )
+        )
 
     def add_beliefs(self, cid: str, drafts: list[BeliefDraft], now: int) -> list[MemoryRecord]:
         """Store beliefs that cite only this citizen's own memories; drop the rest."""
@@ -378,6 +415,8 @@ def _tags(event: Event, details: dict[str, int | str]) -> list[str]:
         tags.add("gift")
     elif kind.startswith("help_"):
         tags.add("help")
+    elif kind == "food_stolen":
+        tags.add("theft")
     elif kind.startswith("message_"):
         tags.add("message")
     elif kind in ("went_hungry", "daily_meal", "consumed"):

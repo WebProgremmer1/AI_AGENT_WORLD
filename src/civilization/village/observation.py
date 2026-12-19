@@ -64,5 +64,6 @@ class Observation(BaseModel):
     recall: Recall | None = None  # my retrieved memories and beliefs (set before deciding)
     rules_version: int = 4  # which rule set this village runs under
     my_group: Group | None = None  # my group, its store and ration (rules version 4)
+    stores: dict[str, str] = {}  # group id -> building id of its food store (rules version 4)
     my_help_requests: list[HelpRequest] = []  # open, or made today (rules version 4)
     triggers: list[str] = []  # why I'm being asked to decide now (set by the orchestrator)

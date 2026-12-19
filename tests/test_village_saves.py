@@ -309,6 +309,6 @@ def test_strip_newer_fields_drops_only_newer_keys():
     strip_newer_fields(state, 3)
     assert not v4_keys & set(state["village"])
     for citizen in state["village"]["citizens"].values():
-        assert not {"group", "drawn_today"} & set(citizen)
+        assert not {"group", "drawn_today", "theft_day"} & set(citizen)
         assert not {"greed", "honesty", "loyalty", "fairness"} & set(citizen["traits"])
     strip_newer_fields(state, 3)  # already gone: no error

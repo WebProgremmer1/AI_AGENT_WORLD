@@ -170,6 +170,8 @@ class RoutinePolicy:
             return project
         if trade := self._seek_trade(obs):
             return trade
+        if to_store := self._seek_store(obs):
+            return to_store
         if job.service == "merchant" or (
             job.service == "builder"
             and (obs.community.get("sheltered") or me.count("wood") < 2 or not me.count("tools"))
@@ -222,6 +224,35 @@ class RoutinePolicy:
         return Decision(
             action=AskForHelp(to=target, food=1),
             summary="(scripted) Hungry with nothing to eat, so I ask for help.",
+        )
+
+    @staticmethod
+    def _seek_store(obs: Observation) -> Decision | None:
+        """Version 4: hungry, out of food, no trade and no pantry meal: walk to the nearest
+        other group store (until I have faced the choice there today)."""
+        me = obs.me
+        if (
+            obs.rules_version < 4
+            or me.needs.hunger < obs.rules.hungry_at
+            or me.count("food")
+            or obs.community.get("pantry", 0)
+            or me.theft_day == obs.day
+        ):
+            return None
+        own = obs.my_group.store_door if obs.my_group else None
+        doors = {
+            building: obs.places[building].door
+            for building in obs.stores.values()
+            if building != own and building in obs.places
+        }
+        if not doors or obs.location in doors:
+            return None
+        nearest = min(
+            sorted(doors), key=lambda b: abs(doors[b][0] - me.x) + abs(doors[b][1] - me.y)
+        )
+        return Decision(
+            action=MoveTo(destination_id=nearest),
+            summary="(scripted) Hungry with nothing left to try, so I go to a food store.",
         )
 
     @staticmethod

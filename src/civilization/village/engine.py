@@ -111,6 +111,11 @@ class VillageEngine:
             lambda d: groups.help_valid(self, d),
             lambda d, option: groups.help_apply(self, d, option),
         )
+        self.register(
+            "theft",
+            lambda d: groups.theft_valid(self, d),
+            lambda d, option: groups.theft_apply(self, d, option),
+        )
 
     # --- public ---------------------------------------------------------------
 
@@ -280,6 +285,9 @@ class VillageEngine:
         return Observation(
             rules_version=self.rules_version,
             my_group=group.model_copy(deep=True) if group else None,
+            stores={g.id: g.store_door for g in v.groups.values()}
+            if self.rules_version >= 4
+            else {},
             my_help_requests=[
                 r.model_copy()
                 for r in v.help_requests
@@ -509,6 +517,10 @@ class VillageEngine:
             act.remaining_ticks -= 1
             if act.remaining_ticks <= 0:
                 self._become_idle(c)
+        if self.rules_version >= 4:
+            groups.discover_losses(self, c)
+            if c.activity.type == "idle":
+                groups.maybe_pose_theft(self, c)
 
     def _deliver_messages(self) -> None:
         v = self.village

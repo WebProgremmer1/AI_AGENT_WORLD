@@ -280,3 +280,208 @@ def expire_requests(engine: "VillageEngine") -> None:
             food=req.food,
             request_id=req.id,
         )
+
+
+# --- theft, witnesses and discovery -----------------------------------------------------
+
+FLOOR = 0.02  # every valid option keeps a chance: traits weight choices, never decide them
+WITNESS_ACT, WITNESS_NEAR = 1, 3  # Chebyshev tiles: saw the act / saw someone near
+
+
+def may_draw(v: Village, c: Citizen, group: Group) -> bool:
+    return (
+        c.id in group.members
+        and group.barred.get(c.id, 0) <= v.tick
+        and c.drawn_today < group.ration_per_day
+    )
+
+
+def witnesses(v: Village, thief: Citizen) -> list[tuple[str, str]]:
+    """(citizen, evidence) for everyone who could see a theft by `thief` right now: within
+    one tile saw the act, within three saw someone near. Nobody inside another building
+    (resting or working at its door) sees anything."""
+    here = v.building_at(thief.tile)
+    seen = []
+    for cid in sorted(v.citizens):
+        w = v.citizens[cid]
+        if cid == thief.id:
+            continue
+        spot = v.building_at(w.tile)
+        if w.activity.type in ("resting", "working") and spot is not None:
+            if here is None or spot.id != here.id:
+                continue
+        reach = max(abs(w.x - thief.x), abs(w.y - thief.y))
+        if reach <= WITNESS_ACT:
+            seen.append((cid, "saw_act"))
+        elif reach <= WITNESS_NEAR:
+            seen.append((cid, "saw_near"))
+    return seen
+
+
+def maybe_pose_theft(engine: "VillageEngine", c: Citizen) -> None:
+    """Pose the theft dilemma to an idle citizen standing at a store they may not draw
+    from, hungry with no food: at most once a day."""
+    v = engine.village
+    here = v.building_at(c.tile)
+    group = v.store_at(here.id) if here is not None else None
+    if (
+        group is None
+        or c.needs.hunger < v.rules.hungry_at
+        or c.count("food")
+        or c.theft_day == v.day
+        or any(d.citizen == c.id for d in v.dilemmas)
+        or may_draw(v, c, group)
+    ):
+        return
+    options = theft_options(engine, c, group)
+    if len(options) < 2:
+        return
+    c.theft_day = v.day
+    take = any(o.id == "take" for o in options)
+    amount = min(v.rules.daily_food, group.store_food) if take else 0
+    engine.pose(
+        "theft", c.id, options, theft_context(engine, c, group), group=group.id, amount=amount
+    )
+
+
+def _remembers_recent_refusal(engine: "VillageEngine", c: Citizen) -> bool:
+    tpd = engine.village.rules.ticks_per_day
+    return any(
+        m.details.get("event_type") == "help_refused"
+        and m.participants[:1] != [c.id]  # someone refused me
+        and engine.village.tick - m.created_tick <= 2 * tpd
+        for m in engine.memory.of(c.id)
+    )
+
+
+def theft_options(engine: "VillageEngine", c: Citizen, group: Group) -> list[Option]:
+    v = engine.village
+    t = c.traits
+    options = []
+    if group.store_food >= 1:
+        weight = (c.needs.hunger / 100) * (1 - t.honesty) * (0.5 + t.greed)
+        weight *= 0.5 + t.risk_tolerance
+        if witnesses(v, c):
+            weight *= 0.4
+        if _remembers_recent_refusal(engine, c):
+            weight *= 1.5
+        amount = min(v.rules.daily_food, group.store_food)
+        text = f"Take {amount} food from the {group.name} store"
+        options.append(Option(id="take", text=text, weight=max(FLOOR, weight)))
+    if group.leader != c.id and open_request(v, c.id) is None:
+        leader = v.citizens[group.leader].name
+        options.append(
+            Option(
+                id="ask_leader",
+                text=f"Leave and ask {leader}, who leads {group.name}, for help",
+                weight=max(FLOOR, t.honesty + t.fairness),
+            )
+        )
+    options.append(Option(id="leave", text="Leave", weight=max(FLOOR, t.honesty)))
+    return options
+
+
+def theft_context(engine: "VillageEngine", c: Citizen, group: Group) -> list[str]:
+    lines = [
+        f"You are hungry (hunger {c.needs.hunger}) with no food, at the {group.name} store.",
+        f"You may not draw from it; it holds {group.store_food} food.",
+    ]
+    if witnesses(engine.village, c):
+        lines.append("Somebody could see you here.")
+    else:
+        lines.append("Nobody is close enough to see what you do.")
+    if _remembers_recent_refusal(engine, c):
+        lines.append("You were recently refused help.")
+    return lines
+
+
+def theft_valid(engine: "VillageEngine", d: Dilemma) -> str | None:
+    v = engine.village
+    group = v.groups.get(d.group or "")
+    if group is None:
+        return "the store no longer exists"
+    here = v.building_at(v.citizens[d.citizen].tile)
+    if here is None or here.id != group.store_door:
+        return "you are no longer at the store"
+    return None
+
+
+def theft_apply(engine: "VillageEngine", d: Dilemma, option: str) -> None:
+    v = engine.village
+    c = v.citizens[d.citizen]
+    group = v.groups[d.group or ""]
+    if option == "leave":
+        return
+    if option == "take":
+        amount = min(d.amount, group.store_food)
+        if amount < 1:
+            _expired(engine, d, f"{c.name} found the store empty.")
+            return
+        steal(engine, c, group, amount)
+        return
+    leader = group.leader
+    ask = AskForHelp(to=leader, food=min(3, v.rules.daily_food))
+    if validate_ask(v, c, ask) is not None:
+        _expired(engine, d, f"{c.name} cannot ask {v.citizens[leader].name} for help.")
+        return
+    ask_for_help(engine, c, ask, "Refused at the store, so I ask its leader.")
+
+
+def _expired(engine: "VillageEngine", d: Dilemma, message: str) -> None:
+    engine._log(
+        "dilemma_expired",
+        d.citizen,
+        message,
+        success=False,
+        dilemma_id=d.id,
+        dilemma=d.kind,
+    )
+
+
+def steal(engine: "VillageEngine", thief: Citizen, group: Group, amount: int) -> None:
+    v = engine.village
+    group.store_food -= amount
+    thief.inventory["food"] = thief.count("food") + amount
+    event = engine._log(
+        "food_stolen",
+        thief.id,
+        f"{thief.name} took {amount} food from the {group.name} store.",
+        group=group.id,
+        food=amount,
+    )
+    if group.leader != thief.id:
+        group.unseen_losses.append(event.id)
+    for cid, evidence in witnesses(v, thief):
+        if evidence == "saw_act":
+            text = f"I saw {thief.name} take {amount} food from the {group.name} store."
+        else:
+            text = f"I saw someone near the {group.name} store when food went missing."
+        engine.memory.record_witness(cid, event, evidence, text, v)
+
+
+def discover_losses(engine: "VillageEngine", c: Citizen) -> None:
+    """A leader standing at their store's door finds out what was taken since last time."""
+    v = engine.village
+    for group in v.groups.values():
+        if group.leader != c.id or not group.unseen_losses:
+            continue
+        if c.tile != v.buildings[group.store_door].door:
+            continue
+        for event_id in group.unseen_losses:
+            stolen = next(e for e in engine.events if e.id == event_id)
+            food = int(stolen.data["food"])
+            engine._log(
+                "food_missing_noticed",
+                c.id,
+                f"{c.name} noticed {food} food missing from the {group.name} store.",
+                group=group.id,
+                food=food,
+            )
+            engine.memory.record_witness(
+                c.id,
+                stolen,
+                "discovered",
+                f"I found {food} food missing from the {group.name} store.",
+                v,
+            )
+        group.unseen_losses = []
