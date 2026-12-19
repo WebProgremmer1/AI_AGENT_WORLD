@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Literal
 from civilization.village import contracts, groups
 from civilization.village.dilemmas import Dilemma, Option
 from civilization.village.events import Event
-from civilization.village.model import Citizen, Contract, Group, Items, Message
+from civilization.village.model import Accusation, Citizen, Contract, Group, Items, Message
 
 if TYPE_CHECKING:
     from civilization.village.engine import VillageEngine
@@ -175,7 +175,17 @@ def consider(engine: "VillageEngine", group: Group) -> None:
             evidence=evidence,
         )
         group.history.append(event.id)
+        group.accusations[str(theft_id)] = Accusation(
+            suspect=suspect, evidence=evidence, source=source, food=food
+        )
         _pose_response(engine, accused, group, food, evidence, theft_id)
+
+
+def _pinned(group: Group, theft_id: int) -> tuple[Evidence, str | None]:
+    """The evidence and source as they stood at the accusation: a report that arrives
+    later does not change a case already under way."""
+    case = group.accusations.get(str(theft_id))
+    return (case.evidence, case.source) if case is not None else ("motive", None)
 
 
 Case = tuple[int, str | None, Evidence, str | None]  # food, suspect, evidence, source
@@ -299,9 +309,7 @@ def response_apply(engine: "VillageEngine", d: Dilemma, option: str) -> None:
             food=d.amount,
         )
     else:
-        food, _, evidence, source = _cases(engine, group).get(
-            theft_id, (d.amount, None, "motive", None)
-        )
+        evidence, source = _pinned(group, theft_id)
         trusted = (
             evidence == "report"
             and source is not None
@@ -339,7 +347,7 @@ def _pose_ruling(
 ) -> None:
     v = engine.village
     leader = v.citizens[group.leader]
-    _, _, evidence, source = _cases(engine, group).get(theft_id, (food, None, "motive", None))
+    evidence, source = _pinned(group, theft_id)
     options = ruling_options(engine, group, suspect, food, evidence, admitted)
     account = {
         "seen": f"You saw {suspect.name} take it.",
@@ -348,7 +356,8 @@ def _pose_ruling(
             if source
             else f"Someone told you they saw {suspect.name} take it."
         ),
-        "motive": f"You refused {suspect.name} help recently; nobody told you who took it.",
+        "motive": f"You refused {suspect.name} help recently; that was your only reason to "
+        "suspect them.",
     }[evidence]
     trust, _ = _rel(engine, leader.id, suspect.id)
     context = [

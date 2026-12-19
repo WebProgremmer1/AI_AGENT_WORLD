@@ -364,3 +364,32 @@ def test_new_saved_fields_are_stripped_for_older_rules():
     strip_newer_fields(state, 4)
     assert "report" in state["village"]["messages"][0]
     assert "store" in state["village"]["contracts"]["deal-1"]
+
+
+def test_case_is_pinned_at_accusation_when_a_report_arrives_late():
+    henry, emma = Fixed(response="deny"), Fixed(ruling="no_action")
+    e = village(arthur=Fixed(report="tell_leader"), henry=henry, emma=emma)
+    put(e, "arthur", 1, 1)  # sees Oliver take the food
+    e.relationships.edges["emma->arthur"] = Relationship(trust=10)  # a trusted witness
+    e._log("help_refused", "emma", "Emma refused to help Henry.", target="henry", food=1)
+    h = e.village.citizens["henry"]
+    h.activity.type, h.activity.remaining_ticks = "resting", 6  # answers late
+    e.step()  # the theft; Arthur's report is not delivered yet
+    put(e, "emma", 0)
+    e.step()  # Emma finds food missing and suspects Henry before the report lands
+    (accused,) = of_type(e, "accused")
+    assert (accused.target, accused.data["evidence"]) == ("henry", "motive")
+    e.run(10)
+    reported = [m for m in e.memory.of("emma") if m.details.get("evidence") == "reported"]
+    assert reported and reported[0].details["thief"] == "oliver"  # it did arrive
+    assert reported[0].created_tick < of_type(e, "denied")[0].tick
+    (denied,) = of_type(e, "denied")
+    assert denied.actor == "henry"
+    assert denied.data["lie"] == 0 and denied.data["trusted_witness"] == 0
+    assert not [c for c in e.relationships.get("emma", "henry").history if c.event_id == denied.id]
+    (ruling,) = seen(emma, "ruling")
+    assert ruling.subject == "henry"
+    assert not any("Arthur" in line for line in ruling.context)
+    assert any("refused" in line for line in ruling.context)
+    w = weights(ruling)
+    assert w["no_action"] > w["repay"] and w["no_action"] > w["bar"]  # still weak evidence

@@ -219,6 +219,16 @@ class Traits(BaseModel):
     fairness: float = Field(0.5, ge=0, le=1)
 
 
+class Accusation(BaseModel):
+    """What a leader knew when they accused someone of a theft, pinned for the response
+    and the ruling (rules version 4)."""
+
+    suspect: str
+    evidence: Literal["seen", "report", "motive"]
+    source: str | None = None  # the witness who reported it
+    food: int
+
+
 class Group(BaseModel):
     """A set of villagers who share a food store kept at one building."""
 
@@ -235,6 +245,7 @@ class Group(BaseModel):
     history: list[int] = []
     unseen_losses: list[int] = []  # theft event ids the leader has not yet noticed
     cases: list[int] = []  # theft event ids the leader has already acted on
+    accusations: dict[str, Accusation] = {}  # theft event id -> the case as accused
 
 
 class HelpRequest(BaseModel):
