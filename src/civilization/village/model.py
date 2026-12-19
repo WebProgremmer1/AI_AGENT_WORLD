@@ -18,6 +18,7 @@ from pydantic import (
 from civilization.village.conflict import ClanPolitics
 from civilization.village.first_contact import PASS, FirstContact
 from civilization.village.frontier import Frontier
+from civilization.village.hazards import WeatherHazards
 from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
@@ -242,6 +243,8 @@ class Citizen(BaseModel):
     y: int = 0
     inventory: dict[str, int] = {}
     needs: Needs = Needs()
+    weather_injury_until: int = Field(0, ge=0, exclude_if=lambda tick: tick == 0)
+    wealthy_merchant: bool = Field(False, exclude_if=lambda rich: not rich)
     equipped_tool_uses: int = 0
     activity: Activity = Activity()
     last_summary: str = ""
@@ -302,6 +305,7 @@ class Village(BaseModel):
     politics: ClanPolitics = Field(
         default_factory=ClanPolitics, exclude_if=lambda politics: politics.dispute is None
     )
+    hazards: WeatherHazards | None = Field(None, exclude_if=lambda value: value is None)
     frontier: Frontier | None = Field(None, exclude_if=lambda value: value is None)
     first_contact: FirstContact | None = Field(None, exclude_if=lambda value: value is None)
     woodlot_stock: int = 30

@@ -158,6 +158,10 @@ class Build(BaseModel):
     site: str
 
 
+class GatherWood(BaseModel):
+    type: Literal["gather_wood"] = "gather_wood"
+
+
 AnyAction = (
     MoveTo
     | Work
@@ -183,6 +187,7 @@ AnyAction = (
     | ClanDiplomacy
     | ContactResponse
     | Build
+    | GatherWood
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

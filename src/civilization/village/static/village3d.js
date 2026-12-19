@@ -158,6 +158,7 @@ function createVillageView(canvas, inspect) {
     clan_announcement:'Speaking',clan_rumor:'Sharing news',clan_investigation:'Inquiry',
     clan_contest:'Confrontation',clan_duty:'On duty',
     building_started:'Building',building_completed:'Built',crop_planted:'Planted',
+    wood_gathered:'Gathered wood',weather_injury:'Injured',
     first_contact:'First contact',contact_met:'Met visitor',contact_warning:'Warning',
     contact_greeted:'Greeting',contact_threatened:'Threat',landmark_discovered:'Discovered',
     daily_meal:'Ate',tool_broke:'Tool broke',shelter_built:'Shelter built'
@@ -196,7 +197,17 @@ function createVillageView(canvas, inspect) {
     const legs=[-.095,.095].map(x=>piece('box',0x494c48,x,.15,0,.135,.29,.16));
     piece('cylinder',c.color,0,.47,0,.43,.44,.34);
     piece('ball',0xd8a275,0,.81,0,.36,.4,.37);
-    piece('cylinder',baseJob(c.occupation)==='farmer'?0xdfb957:0x674c3e,0,.95,0,.4,.12,.38);
+    piece('cylinder',c.wealthy_merchant?0xffd255:baseJob(c.occupation)==='farmer'?0xdfb957:0x674c3e,
+      0,.95,0,.4,.12,.38);
+    const coins=c.wealthy_merchant?new T.Group():null;
+    if(coins){
+      root.name='wealthy merchant';
+      coins.position.y=1.13;root.add(coins);
+      for(let i=0;i<4;i++){
+        const angle=i*Math.PI/2;
+        mesh(coins,'ball',0xffdc4e,Math.cos(angle)*.39,.03*i,Math.sin(angle)*.39,.15,.15,.15);
+      }
+    }
     const arms=[-.235,.235].map(x=>piece('box',c.color,x,.52,0,.12,.29,.14));
     const ring=new T.Mesh(new T.RingGeometry(.31,.39,24),new T.MeshBasicMaterial({color:0xffcf49,side:T.DoubleSide}));
     ring.rotation.x=-Math.PI/2;ring.position.y=.035;root.add(ring);
@@ -209,7 +220,7 @@ function createVillageView(canvas, inspect) {
       }
     }
     const prop=new T.Group();arms[1].add(prop);
-    root.userData.id=c.id;return {root,legs,arms,ring,prop};
+    root.userData.id=c.id;return {root,legs,arms,ring,prop,coins};
   }
   function draw(s,pos,id,now){
     selected=id; lastFrame=s;
@@ -223,9 +234,9 @@ function createVillageView(canvas, inspect) {
     const fields=s.frontier && [s.frontier.crops,Object.keys(s.frontier.construction)];
     const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types],layout,
       fields,s.crop_weather_blocked,s.damaged_workshops]);
-    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3)),Math.min(9,Math.ceil(s.woodlot_stock/4)),stocks]);
+    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3)),Math.min(9,Math.ceil(s.woodlot_stock/4)),stocks,s.hazards?.fires]);
     if(currentEffects!==effectKey){effects.rebuild(s,types);effectKey=currentEffects;}
-    effects.animate(now);
+    effects.animate(now,s);
     if(signature!==key){signature=key;build(s);}
     if(lastCropTick!==s.tick){lastCropTick=s.tick;cropTickStart=now;}
     const cropTime=s.tick+(s.playing?Math.min(1,(now-cropTickStart)*s.speed/1000):0);
@@ -253,6 +264,7 @@ function createVillageView(canvas, inspect) {
       }
       p.root.position.set(x,.07,z);
       const swing=Math.sin(now*.009+c.name.length);
+      if(p.coins){p.coins.rotation.y=now*.002;p.coins.position.y=1.16+swing*.07;}
       p.legs.forEach((leg,i)=>leg.rotation.x=c.activity==='moving'?swing*(i?-.52:.52):0);
       p.arms.forEach((arm,i)=>arm.rotation.x=c.activity==='working'?-.7+swing*.65:c.activity==='moving'?swing*(i?.35:-.35):0);
       const job=baseJob(c.occupation);
@@ -265,7 +277,7 @@ function createVillageView(canvas, inspect) {
             p.job==='lumberjack'?.27:.19,.15,.10);
         } else tool('ball',p.job==='merchant'?0xa26741:0xc2a15b,0,-.12,.12,.31,.25,.22);
       }
-      p.root.rotation.z=c.activity==='resting'?.72:0;
+      p.root.rotation.z=c.activity==='resting'?.72:c.weather_injured?.12:0;
       p.prop.rotation.x=c.activity==='training'?Math.sin(now*.006)*.6:0;
       const notice=notices.get(c.id);
       if(notice && s.tick<=notice.until){

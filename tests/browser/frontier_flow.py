@@ -64,17 +64,19 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
         assert response.value.ok, response.value.text()
 
     screenshot("start")
-    for _ in range(20):
+    for _ in range(50):
         step(3)
-        if page.evaluate("Boolean(state.snap.frontier.crops.farm)"):
+        if page.evaluate("Object.keys(state.snap.frontier.crops).length > 0"):
             break
-    page.wait_for_function("() => window.testVillageScene.getObjectByName('farm growing crop')")
-    height = page.evaluate("window.testVillageScene.getObjectByName('farm growing crop').scale.y")
+    crop_site = page.evaluate("Object.keys(state.snap.frontier.crops)[0]")
+    assert crop_site
+    name = crop_site + " growing crop"
+    page.wait_for_function("name => window.testVillageScene.getObjectByName(name)", arg=name)
+    height = page.evaluate("name => window.testVillageScene.getObjectByName(name).scale.y", name)
     step(5)
     page.wait_for_function(
-        "(before) => window.testVillageScene.getObjectByName('farm growing crop')"
-        "?.scale.y > before",
-        arg=height,
+        "([name, before]) => window.testVillageScene.getObjectByName(name)?.scale.y > before",
+        arg=[name, height],
     )
     screenshot("crops")
 
@@ -88,13 +90,14 @@ with TemporaryDirectory() as saves, socket.socket() as listener, sync_playwright
     schedule("winter")
     step(1)
     expect(page.locator("#frontier-status")).to_contain_text("0 planted fields")
-    page.wait_for_function("() => !window.testVillageScene.getObjectByName('farm growing crop')")
+    page.wait_for_function("name => !window.testVillageScene.getObjectByName(name)", arg=name)
     schedule("hurricane")
     step(1)
     page.wait_for_function("""() => {
       const villages = Object.values(state.snap.first_contact.settlements);
       return villages.every(stock => stock.wood === 0) &&
-        !window.testVillageScene.getObjectByName('forest log pile');
+        !window.testVillageScene.getObjectByName('forest log pile') &&
+        window.testVillageScene.getObjectByName('hurricane debris');
     }""")
     screenshot("hurricane")
     with page.expect_response(lambda r: r.url.endswith("/api/expansion")) as response:

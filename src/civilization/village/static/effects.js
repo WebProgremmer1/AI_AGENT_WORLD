@@ -14,7 +14,11 @@ function createVillageEffects(T, scene) {
   const mats = new Map();
   const batches = new Map();
   const precipitation = new Map();
-  let width, depth;
+  let width, depth, windy, fireSites=[], lastStrike="", flashUntil=0;
+  const bolt = new T.Line(new T.BufferGeometry(),
+    new T.LineBasicMaterial({color:0xfff5c2,transparent:true}));
+  bolt.visible=false;bolt.name='lightning bolt';layer.add(bolt);
+  const flash=new T.PointLight(0xe9f2ff,0,19);layer.add(flash);
   function batch(name, shape, color, positions) {
     if (!positions.length) return;
     if (!mats.has(color)) mats.set(color,new T.MeshStandardMaterial({color,flatShading:true}));
@@ -35,7 +39,8 @@ function createVillageEffects(T, scene) {
     const resized=width!==s.width || depth!==s.height;
     width=s.width;depth=s.height;
     const weather=new Set(types);
-    if(types.has('hurricane'))weather.add('storm');
+    windy=types.has('hurricane');
+    if(windy)weather.add('storm');
     for(const [event,name,shape,color] of [
       ['winter','snow','flake',0xffffff],['storm','rain','block',0x9fcbdc]
     ]){
@@ -49,6 +54,21 @@ function createVillageEffects(T, scene) {
         particles.frustumCulled=false;
         precipitation.set(name,particles);
       }
+    }
+    if(windy){
+      const count=Math.ceil(width*depth*.12);
+      const debris=batch('hurricane debris','flake',0xb58b58,
+        Array.from({length:count},()=>[0,0,0,1,1,1]));
+      debris.frustumCulled=false;
+      const gusts=batch('hurricane wind bands','block',0xc6d9d6,
+        Array.from({length:Math.max(14,width)},()=>[0,0,0,1,1,1]));
+      gusts.frustumCulled=false;
+    }
+    fireSites=s.hazards?.fires || [];
+    if(fireSites.length){
+      const dots=Array.from({length:fireSites.length*7},()=>[0,0,0,1,1,1]);
+      batch('lightning fires','flake',0xff6a24,dots).frustumCulled=false;
+      batch('fire smoke','flake',0x534c49,dots).frustumCulled=false;
     }
     const random=i=>{const v=Math.sin(i*78.233+4.19)*43758.5453;return v-Math.floor(v);};
     if(types.has('drought')){
@@ -93,15 +113,65 @@ function createVillageEffects(T, scene) {
         [x+random(i)-.5,.2,z+random(i+40)-.5,.32,.28,.39]));
     }
   }
-  function animate(now) {
+  function animate(now,s) {
     const t=now*.001;
+    const strike=s.hazards?.strike;
+    const key=strike ? [strike.tick,strike.x,strike.y].join(':') : '';
+    if(key!==lastStrike){
+      lastStrike=key;
+      flashUntil=strike&&s.tick-strike.tick<=2 ? now+480 : 0;
+      if(flashUntil){
+        const {x,y}=strike;
+        bolt.geometry.dispose();
+        bolt.geometry=new T.BufferGeometry().setFromPoints([
+          [x+.56,8,y-.1],[x+.06,6,y+.38],[x+.45,5.4,y+.08],
+          [x-.32,3.8,y+.27],[x+.08,3.45,y-.2],[x-.39,1.6,y+.05],[x,.12,y]
+        ].map(point=>new T.Vector3(...point)));
+        flash.position.set(x,4,y);
+      }
+    }
+    const flashAmount=Math.max(0,(flashUntil-now)/480);
+    bolt.visible=flashAmount>0;
+    bolt.material.opacity=flashAmount;
+    flash.intensity=13*flashAmount;
+    for(const [name,cloud] of batches){
+      if(name!=='hurricane debris'&&name!=='hurricane wind bands')continue;
+      const debris=name==='hurricane debris';
+      for(let i=0;i<cloud.count;i++){
+        const wave=t*1.7+i*.93;
+        const x=(width+((i*3.21+t*(debris?7:12))%width))%width;
+        const z=(i*2.71+Math.sin(wave)*1.3+depth)%depth;
+        const y=(debris?.4:.7)+(1+Math.sin(wave))*(debris?.85:.62);
+        dummy.position.set(x-.5,y,z-.5);
+        dummy.rotation.set(debris?wave:0,debris?wave*.67:-.24,debris?wave*.49:-.07);
+        dummy.scale.set(debris?.23:2.7,debris?.14:.028,debris?.16:.033);
+        dummy.updateMatrix();cloud.setMatrixAt(i,dummy.matrix);
+      }
+      cloud.instanceMatrix.needsUpdate=true;
+    }
+    for(const name of ['lightning fires','fire smoke']){
+      const cloud=batches.get(name);
+      if(!cloud)continue;
+      const smoke=name==='fire smoke';
+      for(let i=0;i<cloud.count;i++){
+        const fire=fireSites[Math.floor(i/7)];
+        const phase=(i*.147+t*(smoke?.41:2.6))%1;
+        const angle=i*2.399+t;
+        dummy.position.set(fire.x+Math.cos(angle)*.32+phase*(smoke?.63:0),
+          .2+phase*(smoke?2.6:1.02),fire.y+Math.sin(angle)*.32);
+        dummy.rotation.set(0,angle,0);
+        dummy.scale.setScalar(smoke?.16+phase*.32:.35-phase*.24);
+        dummy.updateMatrix();cloud.setMatrixAt(i,dummy.matrix);
+      }
+      cloud.instanceMatrix.needsUpdate=true;
+    }
     for(const [name,drops] of precipitation){
       const snow=name==='snow';
       const offset=snow?0:2.7;
       for(let i=0;i<drops.count;i++){
-        const h=6-((i*.637+t*(snow?.85:4.6))%6);
-        dummy.position.set((i*7.791+offset)%width-.5+Math.sin(i+t)*.14,h,(i*4.371+offset)%depth-.5);
-        dummy.rotation.set(0,0,snow?0:-.17);
+        const h=6-((i*.637+t*(snow?.85:windy?6.9:4.6))%6);
+        dummy.position.set((i*7.791+offset+(windy&&!snow?t*8:0))%width-.5+Math.sin(i+t)*.14,h,(i*4.371+offset)%depth-.5);
+        dummy.rotation.set(0,0,snow?0:windy?-.82:-.17);
         dummy.scale.setScalar(snow?.055:.023);if(!snow)dummy.scale.y=.33;
         dummy.updateMatrix();drops.setMatrixAt(i,dummy.matrix);
       }

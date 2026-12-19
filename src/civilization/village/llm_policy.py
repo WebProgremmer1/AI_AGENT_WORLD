@@ -38,6 +38,7 @@ from civilization.village.tools import (
     CLAN_DIPLOMACY_TOOL,
     CLAN_STATEMENT_TOOL,
     CONTACT_RESPONSE_TOOL,
+    GATHER_WOOD_TOOL,
     parse_decision,
 )
 
@@ -75,6 +76,8 @@ class VillageLLMPolicy:
         trace = DecisionTrace(tick=obs.tick, triggers=obs.triggers, prompt=prompt, outcome="")
         self.traces.append(trace)
         extra_tools = [BUILD_TOOL] if obs.construction else []
+        if obs.building_forest and obs.available.get("gather_wood") == "ready":
+            extra_tools.append(GATHER_WOOD_TOOL)
         if obs.clan_statements:
             extra_tools.append(CLAN_STATEMENT_TOOL)
         if obs.clan_diplomacy:

@@ -681,6 +681,10 @@ async function renderInspector() {
   };
   if (state.snap?.forest_limit) row("Forest", `${c.harvested_today} of ${state.snap.forest_limit} wood today`);
   if (c.activity.training_for) row("Studying", c.activity.training_for);
+  if (c.weather_injury_until > state.snap.tick) {
+    row("Health", `Recovering from a weather injury until tick ${c.weather_injury_until}`);
+  }
+  if (c.wealthy_merchant) row("Visitor", "Wealthy merchant");
   if (c.first_contact) {
     row("Settlement", c.first_contact.settlement);
     const contacts = c.first_contact.known_visitors.map(citizenName);

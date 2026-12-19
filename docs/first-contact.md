@@ -56,3 +56,17 @@ Drought and winter stop field production. A hurricane also clears forest
 stock and prevents regrowth until it ends. Stored food remains available
 during harvest failures. Earlier recordings retain their original weather
 rules when replayed.
+
+### Lightning and visitors
+
+Rainstorms show falling rain and occasional lightning. Hurricanes add strong
+sideways wind and flying debris. Lightning can start a short-lived fire and
+injure exposed citizens nearby. Injured residents recover over time and cannot
+work or build while injured.
+
+Schedule **Wealthy merchant** from **Experiments**. The merchant arrives directly
+at a completed market in gold clothing with animated coins. If there is no
+finished market yet, the arrival waits until one opens.
+
+Founders bring food and tools. They carry zero wood at the start. Residents
+gather wood from their local forest before they can build.

@@ -20,7 +20,7 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, conflict, contracts, first_contact, frontier
+from civilization.village import community, conflict, contracts, first_contact, frontier, hazards
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
@@ -32,6 +32,7 @@ from civilization.village.actions import (
     ContactResponse,
     CounterTrade,
     Decision,
+    GatherWood,
     GiveGift,
     MoveTo,
     ProposeTrade,
@@ -117,6 +118,7 @@ class VillageEngine:
         for cid in order:
             self._advance(v.citizens[cid])
         first_contact.advance(self)
+        hazards.advance(self)
         if v.politics.dispute is not None:
             conflict.expire_control(self)
             conflict.share(self)
@@ -244,6 +246,7 @@ class VillageEngine:
             local_places=local_places if world else {},
             first_contact=first_contact.knowledge(self, cid),
             construction=frontier.projects(v, cid),
+            building_forest=frontier.forest_for(v, cid),
             clan_knowledge=conflict.citizen_view(self, cid) if v.politics.dispute else None,
             clan_statements=conflict.statement_options(self, cid),
             clan_diplomacy=conflict.diplomacy_options(self, cid),
@@ -252,7 +255,14 @@ class VillageEngine:
                 "work": self.validate(me, Work()) or "ready",
                 "rest": self.validate(me, Rest()) or "ready",
                 "consume": self.validate(me, Consume()) or "ready",
-            },
+            }
+            | (
+                {
+                    "gather_wood": self.validate(me, GatherWood()) or "ready",
+                }
+                if v.frontier
+                else {}
+            ),
             tick=v.tick,
             day=v.day,
             ticks_per_day=v.rules.ticks_per_day,
@@ -348,6 +358,7 @@ class VillageEngine:
             "clan_politics": conflict.observer_view(self),
             "first_contact": first_contact.overview(self),
             "frontier": v.frontier.model_dump() if v.frontier else None,
+            "hazards": v.hazards.model_dump() if v.hazards else None,
             "crop_weather_blocked": food_multiplier(v.environment) == 0,
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
@@ -368,6 +379,8 @@ class VillageEngine:
                     "x": c.x,
                     "y": c.y,
                     "activity": c.activity.type,
+                    "wealthy_merchant": c.wealthy_merchant,
+                    "weather_injured": c.weather_injury_until > v.tick,
                     "destination": c.activity.destination,
                 }
                 for c in sorted(v.citizens.values(), key=lambda c: c.id)
@@ -433,6 +446,10 @@ class VillageEngine:
                     env_id=event.id,
                 )
             elif event.status == "scheduled" and v.tick >= event.start_tick:
+                if event.type == "wealthy_trader" and self.rules_version >= 5:
+                    if not any(b.kind == "market" and not b.planned for b in v.buildings.values()):
+                        continue
+                    event.end_tick = max(event.end_tick, v.tick)
                 event.status = "active"
                 if event.type in PERMANENT:
                     community.introduce(self, event)
@@ -770,6 +787,8 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, GatherWood):
+            return frontier.check_gather(v, c)
         if isinstance(action, Build):
             return frontier.check_build(v, c, action.site)
         if isinstance(action, ContactResponse):
@@ -933,7 +952,9 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, Build):
+        if isinstance(action, GatherWood):
+            frontier.gather(self, c)
+        elif isinstance(action, Build):
             frontier.build(self, c, action.site)
         elif isinstance(action, ContactResponse):
             first_contact.respond(self, c.id, action)
@@ -1188,6 +1209,8 @@ class VillageEngine:
     def _missing_inputs(self, c: Citizen) -> str | None:
         job = self.village.job_of(c.id)
         v = self.village
+        if c.weather_injury_until > v.tick:
+            return "recovering from a weather injury"
         if v.buildings[job.workplace].planned:
             return "the workplace has not been built"
         if pending := frontier.field_ready(v, job.workplace):

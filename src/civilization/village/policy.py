@@ -26,6 +26,7 @@ from civilization.village.actions import (
     CounterTrade,
     Decision,
     Deliver,
+    GatherWood,
     GiveGift,
     MoveTo,
     ProposeContract,
@@ -125,7 +126,14 @@ class RoutinePolicy:
         job = obs.jobs[me.occupation]
         if obs.construction:
             possible = [site for site, cost in obs.construction.items() if me.count("wood") >= cost]
-            priorities = [me.home, job.workplace]
+            priorities = (
+                [job.workplace, me.home]
+                if job.product == "food"
+                else [
+                    me.home,
+                    job.workplace,
+                ]
+            )
             if not job.draws_from_forest or me.count("wood") >= 5:
                 priorities.extend(possible)
             target = next((site for site in priorities if site in possible), None)
@@ -134,6 +142,23 @@ class RoutinePolicy:
                     Build(site=target) if obs.location == target else MoveTo(destination_id=target)
                 )
                 return Decision(action=action, summary="Working on a settlement building.")
+            forest = obs.building_forest
+            needs_wood = (
+                any(
+                    site in obs.construction and me.count("wood") < obs.construction[site]
+                    for site in priorities
+                )
+                or me.count("wood") < 2
+            )
+            if forest and needs_wood and not job.draws_from_forest:
+                if obs.location != forest:
+                    return Decision(
+                        action=MoveTo(destination_id=forest),
+                        summary="Going to gather building wood.",
+                    )
+                if obs.available.get("gather_wood") == "ready":
+                    return Decision(action=GatherWood(), summary="Gathering wood before building.")
+
         if (
             rules.training_ticks
             and not me.count("food")
@@ -197,6 +222,7 @@ class RoutinePolicy:
             "the crop is still growing",
             "the weather prevents growing crops",
             "the workplace has not been built",
+            "recovering from a weather injury",
         }:
             return self._idle(obs, unavailable.capitalize() + ".")
         if obs.location != work_site:

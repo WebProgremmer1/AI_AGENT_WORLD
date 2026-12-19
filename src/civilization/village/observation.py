@@ -49,6 +49,7 @@ class Observation(BaseModel):
     local_places: dict[str, str] = {}
     first_contact: dict | None = None
     construction: dict[str, int] = {}
+    building_forest: str | None = None
     voted: bool = False
     available: dict[str, str] = {}
     clan_knowledge: dict | None = None

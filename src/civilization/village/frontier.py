@@ -54,7 +54,7 @@ def found(village: "Village") -> "Village":
             building.solid = False
     for citizen in village.citizens.values():
         citizen.inventory["food"] = max(7, citizen.count("food"))
-        citizen.inventory["wood"] = max(4, citizen.count("wood"))
+        citizen.inventory["wood"] = 0
     return village
 
 
@@ -79,6 +79,8 @@ def check_build(village: "Village", citizen: "Citizen", site: str) -> str | None
         return "travel to the surveyed site first"
     if citizen.count("wood") < cost:
         return f"construction needs {cost} wood"
+    if citizen.weather_injury_until > village.tick:
+        return "recovering from a weather injury"
     if citizen.needs.energy < village.rules.min_work_energy:
         return "too tired to build"
     return None
@@ -241,3 +243,52 @@ def develop(engine: "VillageEngine") -> None:
             queue_expansion(engine, "farm", name)
         except ValueError:
             continue
+
+
+def forest_for(village: "Village", cid: str) -> str | None:
+    if not village.frontier:
+        return None
+    world = village.first_contact
+    return next(
+        (
+            b.id
+            for b in village.buildings.values()
+            if b.kind == "forest"
+            and (not world or world.territory(b.door[0]) == world.residents[cid])
+        ),
+        None,
+    )
+
+
+def check_gather(village: "Village", citizen: "Citizen") -> str | None:
+    forest = forest_for(village, citizen.id)
+    if not forest or citizen.tile != village.buildings[forest].door:
+        return "go to your settlement's forest to gather building wood"
+    if citizen.weather_injury_until > village.tick:
+        return "recovering from a weather injury"
+    if citizen.needs.energy < village.rules.min_work_energy or not village.forest_stock(forest):
+        return "too tired to gather or the forest is empty"
+    if village.rules.forest_limit and citizen.harvested_today >= village.rules.forest_limit:
+        return "daily forest allowance reached"
+    return None
+
+
+def gather(engine: "VillageEngine", citizen: "Citizen") -> None:
+    village = engine.village
+    forest = forest_for(village, citizen.id)
+    assert forest is not None
+    amount = min(2, village.forest_stock(forest))
+    if village.rules.forest_limit:
+        amount = min(amount, village.rules.forest_limit - citizen.harvested_today)
+    citizen.harvested_today += amount
+    village.harvest_wood(forest, amount)
+    citizen.inventory["wood"] += amount
+    citizen.needs.energy = max(0, citizen.needs.energy - village.rules.work_energy_cost)
+    citizen.activity.type = "waiting"
+    citizen.activity.remaining_ticks = village.rules.work_ticks
+    engine._log(
+        "wood_gathered",
+        citizen.id,
+        f"{citizen.name} gathered {amount} wood for construction.",
+        wood=amount,
+    )

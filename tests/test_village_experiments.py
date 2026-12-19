@@ -147,6 +147,7 @@ def test_food_remainder_must_be_a_fraction_of_one_unit():
 def test_storm_floods_the_fields():
     # The user's rule: a storm cuts every food job to 30% and field work costs 70% more.
     e = farming_engine()
+    e.rules_version = 4  # isolate the flood multiplier from lightning injuries
     e.village.rules.work_energy_cost = 10
     emma = e.village.citizens["emma"]
     e.schedule_event(EventRequest(type="storm", duration_days=1))

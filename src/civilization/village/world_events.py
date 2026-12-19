@@ -52,7 +52,8 @@ PRESETS["storm", "mild"] = {"food_yield_multiplier": 0.3, "field_energy_multipli
 #   2: under changed weather, the rounded-off fraction carried in thousandths
 #   3: the fraction carried exactly; storms cut food yields and make field work harder
 #   4: persistent rain, crop failures in drought/frost, and hurricane damage.
-RULES_VERSION = 4
+#   5: lightning injuries and fires, and visible merchant arrivals at the market.
+RULES_VERSION = 5
 CURRENT_PRESETS = {
     **PRESETS,
     ("drought", "mild"): {"food_yield_multiplier": 0.0},

@@ -36,7 +36,7 @@ def test_bad_weather_clears_crops_then_residents_replant(weather):
     engine = default_engine(load_village("frontier"))
     world = engine.village.frontier
     assert not world.crops
-    for _ in range(60):
+    for _ in range(120):
         engine.step()
         if world.crops:
             break
