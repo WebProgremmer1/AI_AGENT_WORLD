@@ -9,7 +9,18 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EventType = Literal["drought", "harvest", "wood_shortage"]
+EventType = Literal[
+    "drought",
+    "harvest",
+    "wood_shortage",
+    "winter",
+    "storm",
+    "discovery",
+    "new_citizen",
+    "wealthy_trader",
+    "risky_trader",
+    "technology",
+]
 Severity = Literal["mild", "severe"]
 
 # (type, severity) -> parameters. Harvest and wood shortage have a single preset.
@@ -19,6 +30,18 @@ PRESETS: dict[tuple[str, str], dict[str, float]] = {
     ("harvest", "mild"): {"food_yield_multiplier": 1.5},
     ("wood_shortage", "mild"): {"woodlot_fraction": 0.5},
 }
+
+
+PERMANENT = {
+    "discovery": "A quarry opens. Anyone at its door can gather stone for repairs.",
+    "new_citizen": "A new farmer comes to live in the village.",
+    "wealthy_trader": "A merchant arrives with a large stock of goods.",
+    "risky_trader": "A merchant arrives with little stock and a risky borrowing strategy.",
+    "technology": "Improved implements add one more unit whenever a tool is used.",
+}
+PRESETS.update({(name, "mild"): {} for name in PERMANENT})
+PRESETS["winter", "mild"] = {"food_yield_multiplier": 0.75}
+PRESETS["storm", "mild"] = {}
 
 
 class EventRequest(BaseModel):
@@ -60,6 +83,12 @@ def make_event(req: EventRequest, now: int, ticks_per_day: int, next_id: int) ->
 
 
 def _describe(kind: str, params: dict[str, float], days: str) -> str:
+    if kind in PERMANENT:
+        return PERMANENT[kind]
+    if kind == "winter":
+        return f"Winter for {days}. Food yields fall 25%, meals and work cost more."
+    if kind == "storm":
+        return f"The workshop is closed for {days} unless repaired sooner."
     if kind == "drought":
         cut = round((1 - params["food_yield_multiplier"]) * 100)
         return f"A drought has reduced farm yields by {cut}% for {days}."
@@ -67,7 +96,9 @@ def _describe(kind: str, params: dict[str, float], days: str) -> str:
         gain = round((params["food_yield_multiplier"] - 1) * 100)
         return f"An abundant harvest has raised farm yields by {gain}% for {days}."
     lost = round((1 - params["woodlot_fraction"]) * 100)
-    return f"A wood shortage: the forest lost {lost}% of its wood and regrows less for {days}."
+    return (
+        f"A wood shortage: the forest lost {lost}% of its wood and has reduced capacity for {days}."
+    )
 
 
 def active(events: list[EnvironmentEvent]) -> list[EnvironmentEvent]:

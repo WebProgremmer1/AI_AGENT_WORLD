@@ -41,4 +41,9 @@ def build_village(
         if background_decisions
         else None
     )
-    return VillageEngine(village, policies, executor, policy_mode="llm", budget=budget), budget
+    engine = VillageEngine(village, policies, executor, policy_mode="llm", budget=budget)
+    engine.model = settings.model
+    engine.new_policy = lambda: TriggeredPolicy(
+        VillageLLMPolicy(client, budget), settings.calls_per_citizen_day
+    )
+    return engine, budget

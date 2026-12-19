@@ -48,7 +48,11 @@ class SendMessage(BaseModel):
     text: str = Field(min_length=1)
 
 
-class ProposeTrade(BaseModel):
+class TradeAction(BaseModel):
+    message: str = ""
+
+
+class ProposeTrade(TradeAction):
     """Offer `gives` (from you) in exchange for `requests` (from them)."""
 
     type: Literal["propose_trade"] = "propose_trade"
@@ -57,17 +61,17 @@ class ProposeTrade(BaseModel):
     requests: Items
 
 
-class AcceptTrade(BaseModel):
+class AcceptTrade(TradeAction):
     type: Literal["accept_trade"] = "accept_trade"
     offer_id: str
 
 
-class RejectTrade(BaseModel):
+class RejectTrade(TradeAction):
     type: Literal["reject_trade"] = "reject_trade"
     offer_id: str
 
 
-class CounterTrade(BaseModel):
+class CounterTrade(TradeAction):
     """Reply to an offer with new terms: `gives` from you, `requests` from them."""
 
     type: Literal["counter_trade"] = "counter_trade"
@@ -76,7 +80,7 @@ class CounterTrade(BaseModel):
     requests: Items
 
 
-class CancelTrade(BaseModel):
+class CancelTrade(TradeAction):
     type: Literal["cancel_trade"] = "cancel_trade"
     offer_id: str
 
@@ -87,6 +91,49 @@ class GiveGift(BaseModel):
     type: Literal["give_gift"] = "give_gift"
     recipient_id: str
     items: Items
+
+
+class ProposeContract(BaseModel):
+    type: Literal["propose_contract"] = "propose_contract"
+    recipient_id: str
+    delivery: Items
+    advance: Items = Items()
+    due_tick: int = Field(ge=1)
+
+
+class AnswerContract(BaseModel):
+    type: Literal["answer_contract"] = "answer_contract"
+    contract_id: str
+    accept: bool
+
+
+class Deliver(BaseModel):
+    type: Literal["deliver"] = "deliver"
+    contract_id: str
+
+
+class Train(BaseModel):
+    type: Literal["train"] = "train"
+    occupation: str
+
+
+class Contribute(BaseModel):
+    type: Literal["contribute"] = "contribute"
+    food: int = Field(ge=1, le=20)
+
+
+class Vote(BaseModel):
+    type: Literal["vote"] = "vote"
+    limit: int = Field(ge=1, le=5)
+    day: int = Field(ge=0)
+
+
+class Repair(BaseModel):
+    type: Literal["repair"] = "repair"
+
+
+class Quarry(BaseModel):
+    type: Literal["quarry"] = "quarry"
 
 
 AnyAction = (
@@ -101,6 +148,14 @@ AnyAction = (
     | RejectTrade
     | CounterTrade
     | CancelTrade
+    | Contribute
+    | Vote
+    | Repair
+    | Quarry
+    | Train
+    | ProposeContract
+    | AnswerContract
+    | Deliver
     | GiveGift
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
@@ -114,5 +169,6 @@ class Decision(BaseModel):
     """
 
     action: Action
+    previous_goal_status: Literal["achieved", "abandoned", "revised"] = "revised"
     current_goal: str | None = None
     summary: str = Field("", max_length=300)

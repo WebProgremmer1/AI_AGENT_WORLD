@@ -7,7 +7,7 @@ relationship history. No universal "wealth" number: each resource is shown separ
 from collections import defaultdict
 from typing import TYPE_CHECKING, get_args
 
-from civilization.village.model import ITEMS, OfferStatus
+from civilization.village.model import ITEMS, RESOURCES, OfferStatus
 
 if TYPE_CHECKING:
     from civilization.village.engine import VillageEngine
@@ -56,7 +56,7 @@ def village_metrics(engine: "VillageEngine") -> dict:
         {
             "giver": e.actor,
             "receiver": e.target,
-            "items": {k: n for k, n in e.data.items() if k in ITEMS},
+            "items": {k: n for k, n in e.data.items() if k in RESOURCES},
             "tick": e.tick,
             "event_id": e.id,
         }
@@ -68,6 +68,14 @@ def village_metrics(engine: "VillageEngine") -> dict:
         if e.type == "went_hungry" and e.actor in hungry:
             hungry[e.actor] += 1
 
+    by_job = {}
+    for cid, c in v.citizens.items():
+        row = by_job.setdefault(c.occupation, dict.fromkeys((*ITEMS, "citizens", "hungry_days"), 0))
+        row["citizens"] += 1
+        row["hungry_days"] += hungry[cid]
+        for item, n in c.inventory.items():
+            row[item] = row.get(item, 0) + n
+
     changes = []
     for key, rel in engine.relationships.edges.items():
         source, target = key.split("->")
@@ -76,12 +84,49 @@ def village_metrics(engine: "VillageEngine") -> dict:
     changes.sort(key=lambda c: (c["tick"], c["event_id"]))
 
     return {
+        "by_job": by_job,
+        "proposed": len(v.offers),
+        "chronicle": [
+            {"tick": e.tick, "id": e.id, "text": e.message}
+            for e in engine.events
+            if e.type
+            in {
+                "trade_accepted",
+                "contract_kept",
+                "contract_broken",
+                "environment_started",
+                "arrived_in_village",
+                "workshop_repaired",
+                "trained",
+                "ballot_result",
+                "sharing_custom",
+                "shelter_built",
+                "gift_given",
+            }
+        ][-25:],
+        "network": [
+            {
+                "source": key.split("->")[0],
+                "target": key.split("->")[1],
+                "trust": rel.trust,
+                "affinity": rel.affinity,
+                "respect": rel.respect,
+            }
+            for key, rel in sorted(engine.relationships.edges.items())
+        ],
+        "agreements": [k.model_dump() for k in v.contracts.values()],
         "offers_by_status": by_status,
         "exchanges": exchanges,
         "gifts": gifts,
         "hungry_days": hungry,
         "stocks": {cid: dict(c.inventory) for cid, c in sorted(v.citizens.items())},
-        "totals": {item: sum(c.count(item) for c in v.citizens.values()) for item in ITEMS},
+        "totals": {
+            item: sum(c.count(item) for c in v.citizens.values())
+            for item in RESOURCES
+            if item in ITEMS
+            or "quarry" in v.buildings
+            or any(c.count(item) for c in v.citizens.values())
+        },
         "woodlot_stock": v.woodlot_stock,
         "relationship_changes": changes[-RECENT_CHANGES:],
     }

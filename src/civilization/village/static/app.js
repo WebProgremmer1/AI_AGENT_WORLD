@@ -23,7 +23,7 @@ function placeName(id) {
   return b ? b.name : id;
 }
 
-const ACTIVITY = { idle: "idle", thinking: "thinking", moving: "walking", working: "working", resting: "resting", waiting: "waiting" };
+const ACTIVITY = { training: "training", idle: "idle", thinking: "thinking", moving: "walking", working: "working", resting: "resting", waiting: "waiting" };
 const TALK = new Set(["message_sent"]);
 const TRADE = new Set(["trade_accepted", "gift_given"]);
 const OFFER = new Set(["trade_proposed", "trade_countered", "trade_rejected", "trade_cancelled", "trade_expired"]);
@@ -34,6 +34,7 @@ const KIND_STYLE = {
   workshop: { fill: "#9b7b5a", roof: "#6e5039" },
   market: { fill: "#d9c79a", roof: "#c69a1e" },
   farm: { fill: "#c9b45f", roof: "#8f7f3a" },
+  quarry: { fill:"#99998b", roof:"#666757" },
   home: { fill: "#c8a98a", roof: "#8a5a44" },
 };
 
@@ -71,6 +72,10 @@ function drawGround(snap) {
         ctx.fillRect(px, py, 2, 3);
       }
     }
+  }
+  if (snap.community.winter) {
+    ctx.fillStyle = "rgba(237,247,255,.7)";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
   }
   for (const o of snap.obstacles) {
     for (let dx = 0; dx < o.w; dx++) {
@@ -132,13 +137,19 @@ function drawBuildings(snap) {
     ctx.setLineDash([3, 3]);
     ctx.strokeRect(b.door[0] * TILE + 3, b.door[1] * TILE + 3, TILE - 6, TILE - 6);
     ctx.setLineDash([]);
-    label(b.name, x + w / 2, y + h - 6);
+    const closed = b.kind === "workshop" && snap.community.storm;
+    if (closed) {
+      ctx.fillStyle = "rgba(130,32,16,.55)";
+      ctx.fillRect(x,y,w,h);
+    }
+    label(closed ? "Workshop closed" : b.name, x + w / 2, y + h - 6);
   }
 }
 
 function label(text, cx, by) {
   ctx.font = "600 13px 'Avenir Next', Avenir, sans-serif";
   const w = ctx.measureText(text).width + 10;
+  cx = Math.max(w/2, Math.min(canvas.width-w/2, cx));
   ctx.fillStyle = "rgba(236, 238, 226, 0.9)";
   ctx.fillRect(cx - w / 2, by - 16, w, 18);
   ctx.fillStyle = "#22301e";
@@ -163,10 +174,18 @@ function spread(pos) {
     const key = `${Math.round(pos[c.id].x)},${Math.round(pos[c.id].y)}`;
     (byTile[key] ||= []).push(c.id);
   }
-  const offset = {};
+  const offset = {y:{}, size:{}};
   for (const ids of Object.values(byTile)) {
     ids.forEach((id, i) => {
-      offset[id] = ids.length === 1 ? 0 : (i - (ids.length - 1) / 2) * 24;
+      const cols = Math.min(4,ids.length);
+      const rows = Math.ceil(ids.length/cols);
+      const current = Math.min(cols,ids.length-Math.floor(i/cols)*cols);
+      const cx = (pos[id].x+.5)*TILE, cy = (pos[id].y+.5)*TILE;
+      const dx = Math.max(12*current,Math.min(canvas.width-12*current,cx));
+      const dy = Math.max(12*rows,Math.min(canvas.height-12*rows,cy));
+      offset[id] = dx - cx + (i%cols - (current-1)/2)*24;
+      offset.y[id] = dy - cy + (Math.floor(i/cols) - (rows-1)/2)*24;
+      offset.size[id] = ids.length;
     });
   }
   offset.crowded = new Set(Object.values(byTile).filter((ids) => ids.length > 1).flat());
@@ -178,7 +197,7 @@ function drawCitizens(now) {
   const pos = citizenPositions(now);
   const offset = spread(pos);
   for (const c of state.snap.citizens) {
-    const cx = pos[c.id].x * TILE + TILE / 2 + offset[c.id], cy = pos[c.id].y * TILE + TILE / 2;
+    const cx = pos[c.id].x * TILE + TILE / 2 + offset[c.id], cy = pos[c.id].y * TILE + TILE / 2 + offset.y[c.id];
     if (state.selected === c.id) {
       ctx.strokeStyle = "#c69a1e"; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(cx, cy, 19, 0, Math.PI * 2); ctx.stroke();
@@ -192,7 +211,7 @@ function drawCitizens(now) {
     ctx.font = "700 14px Georgia, serif";
     ctx.textAlign = "center";
     ctx.fillText(c.name[0], cx, cy + 5);
-    if (c.activity !== "idle") {
+    if (c.activity !== "idle" && offset.size[c.id] <= 2) {
       ctx.font = "12px 'Avenir Next', sans-serif";
       ctx.fillStyle = "#22301e";
       const below = crowded && offset.rank[c.id] % 2 === 1;
@@ -232,7 +251,7 @@ function timeOfDayName(snap) {
   return `${name}, tick ${snap.time_of_day} of ${snap.ticks_per_day}`;
 }
 
-const EVENT_NAME = { drought: "drought", harvest: "abundant harvest", wood_shortage: "wood shortage" };
+const EVENT_NAME = { winter:"winter",storm:"storm", drought: "drought", harvest: "abundant harvest", wood_shortage: "wood shortage" };
 
 function updateActiveEvents(snap) {
   const items = (snap.active_events || []).map((e) => {
@@ -253,7 +272,15 @@ function updateHeader(snap) {
   $("event").classList.toggle("active", active.length > 0);
   updateActiveEvents(snap);
   $("woodlot").textContent = `forest: ${snap.woodlot_stock} wood, ${snap.open_offers} open ${snap.open_offers === 1 ? "offer" : "offers"}`
+    + (snap.forest_limit ? `, limit ${snap.forest_limit} per person per day` : "")
     + (snap.model_calls ? `, ${snap.model_calls} model decisions` : "");
+  const life = snap.community;
+  $("village-life").textContent = [
+    `Pantry · ${life.pantry} food`, life.sharing_custom ? `Sharing custom · ${life.contributors} donors` : null,
+    life.sheltered ? "Winter shelter built" : null,
+    life.ballot ? `Forest vote open · ${life.votes} ballots` : null,
+    ...life.technologies
+  ].filter(Boolean).join("   /   ");
   const play = $("play");
   play.textContent = snap.playing ? "Pause" : "Play";
   play.classList.toggle("playing", snap.playing);
@@ -265,6 +292,16 @@ function updateHeader(snap) {
 const listRows = {};
 function updateCitizenList(snap) {
   const list = $("citizens");
+  if (!state.selected || !snap.citizens.some(c => c.id === state.selected)) {
+    if (state.selected) $("inspector").replaceChildren(el("p", "Select a citizen.", "hint"));
+    state.selected = null;
+  }
+  for (const id of Object.keys(listRows)) {
+    if (!snap.citizens.some(c => c.id === id)) {
+      listRows[id].button.parentElement.remove();
+      delete listRows[id];
+    }
+  }
   for (const c of snap.citizens) {
     let row = listRows[c.id];
     if (!row) {
@@ -280,6 +317,8 @@ function updateCitizenList(snap) {
       list.append(li);
       row = listRows[c.id] = { button, doing };
     }
+    row.button.querySelector(".dot").style.background = c.color;
+    row.button.querySelector(".name").textContent = `${c.name}, ${c.occupation}`;
     row.button.setAttribute("aria-pressed", String(state.selected === c.id));
     row.doing.textContent = c.activity === "moving" && c.destination ? `walking to ${placeName(c.destination)}` : ACTIVITY[c.activity];
   }
@@ -310,6 +349,7 @@ async function renderInspector() {
     showError(err);
     return;
   }
+  if (!state.snap || state.selected !== c.id) return;
   const who = el("div", undefined, "who");
   who.append(el("strong", c.name), el("span", c.occupation));
   const parts = [who, el("p", c.personality, "personality"), tabs()];
@@ -322,6 +362,21 @@ async function renderInspector() {
     return;
   }
 
+  if (state.tab === "decisions") {
+    const history = el("div", undefined, "history");
+    for (const g of c.goal_history.slice().reverse()) {
+      history.append(el("p", `#${g.id} · ${g.data.previous} · reported ${g.data.reported_status}. ${g.summary} Next event #${g.data.next_event}.`));
+    }
+    for (const d of c.decisions.slice().reverse()) {
+      const a = d.decision, seen = d.observation;
+      history.append(el("strong", `Tick ${d.tick} · ${a.action.type.replaceAll("_"," ")} · #${d.event_id}`),
+        el("p", a.summary || "No summary."),el("p", d.error || "Action accepted.", d.error?"error":"hint"));
+      if (seen.inventory) history.append(el("p", `Observed at tick ${seen.tick} · ${seen.inventory.food} food · hunger ${seen.hunger} · energy ${seen.energy}. ${seen.events.join(", ")}`, "hint"));
+    }
+    if (!history.children.length) history.textContent = "No decisions recorded yet.";
+    box.replaceChildren(...parts,history);
+    return;
+  }
   const dl = document.createElement("dl");
   const row = (term, value) => {
     dl.append(el("dt", term));
@@ -329,6 +384,8 @@ async function renderInspector() {
     if (value instanceof Node) dd.append(value); else dd.textContent = value;
     dl.append(dd);
   };
+  if (state.snap?.forest_limit) row("Forest", `${c.harvested_today} of ${state.snap.forest_limit} wood today`);
+  if (c.activity.training_for) row("Studying", c.activity.training_for);
   row("Goal", c.current_goal);
   row("Life goal", c.long_term_goal);
   const doing = c.activity.type === "moving" ? `walking to ${placeName(c.activity.destination)}` : ACTIVITY[c.activity.type];
@@ -361,19 +418,19 @@ async function renderInspector() {
     const talk = el("ul", undefined, "recent talk");
     for (const m of c.messages.slice().reverse()) {
       const who = m.sender === c.id ? `to ${name(m.recipient)}` : `from ${name(m.sender)}`;
-      talk.append(el("li", `t${m.sent_tick} ${who}: “${m.text}”`));
+      talk.append(el("li", `t${m.sent_tick} ${m.offer_id || ""} ${who}: “${m.text}”`));
     }
     parts.push(el("h3", "Conversations", "recent-title"), talk);
   }
   const recent = el("ul", undefined, "recent");
   for (const e of c.recent_events.slice().reverse()) {
-    recent.append(el("li", `t${e.tick}: ${e.message}`, e.success ? "" : "failed"));
+    recent.append(el("li", `t${e.tick} #${e.id} · ${e.message}`, e.success ? "" : "failed"));
   }
   parts.push(el("h3", "Recent actions", "recent-title"), recent);
   box.replaceChildren(...parts);
 }
 
-const TABS = [["overview", "Overview"], ["relationships", "Relationships"], ["memory", "Memory"]];
+const TABS = [["overview", "Overview"], ["relationships", "Relationships"], ["memory", "Memory"], ["decisions", "Decisions"]];
 
 function tabs() {
   const bar = el("div", undefined, "tabs");
@@ -450,6 +507,7 @@ async function refreshSaves() {
   try {
     const { saves } = await api("/api/saves");
     const list = $("save-list");
+    const previous = list.value;
     const options = saves.map((s) => {
       const o = el("option", `${s.name} (day ${s.day}, tick ${s.tick})`);
       o.value = s.name;
@@ -457,6 +515,7 @@ async function refreshSaves() {
     });
     if (!options.length) { const o = el("option", "(none yet)"); o.value = ""; options.push(o); }
     list.replaceChildren(...options);
+    if (options.some(o => o.value === previous)) list.value = previous;
   } catch (err) { showError(err); }
 }
 
@@ -478,6 +537,7 @@ async function refreshMetrics(snap) {
   state.metricsTick = snap.tick;
   let m;
   try { m = await api("/api/metrics"); } catch (err) { showError(err); return; }
+  renderSocial(m, snap);
   const block = (title, ...content) => { const d = document.createElement("div"); d.append(el("h3", title), ...content); return d; };
   const offers = table(["Offers", "count"], Object.entries(m.offers_by_status).map(([k, n]) => [k, n]));
   const ex = m.exchanges.filter((e) => e.pair !== "mixed");
@@ -488,15 +548,34 @@ async function refreshMetrics(snap) {
       }))
     : el("p", "No completed trades yet.", "hint");
   const ids = Object.keys(m.stocks);
-  const stocks = table(["Citizen", "food", "wood", "tools", "hungry days"],
-    ids.map((id) => [citizenName(id), m.stocks[id].food, m.stocks[id].wood, m.stocks[id].tools, m.hungry_days[id]]));
+  const items = Object.keys(m.totals);
+  const stocks = table(["Citizen", ...items, "hungry days"],
+    ids.map(id => [citizenName(id), ...items.map(k => m.stocks[id][k] || 0), m.hungry_days[id]]));
+  const jobs = table(["Job","people",...items,"hungry days"],
+    Object.entries(m.by_job).map(([job,r]) => [job,r.citizens,...items.map(k=>r[k] || 0),r.hungry_days]));
+  $("chronicle").replaceChildren(...m.chronicle.slice().reverse().map(e=>el("li",`#${e.id} · t${e.tick} · ${e.text}`)));
+  const distribution = el("div");
+  for (const k of items) {
+    const bar = el("div",undefined,"distribution");
+    distribution.append(el("strong", `${m.totals[k]} ${k}`),bar);
+    for (const c of snap.citizens) {
+      const share = el("span");
+      const qty = m.stocks[c.id]?.[k] || 0;
+      share.title = `${c.name} · ${qty} ${k}`;
+      share.style.width = (100*qty/(m.totals[k] || 1))+"%";
+      share.style.backgroundColor = c.color;
+      bar.append(share);
+    }
+  }
   const changes = el("ul");
   for (const ch of m.relationship_changes.slice(-6).reverse()) {
     changes.append(el("li", `t${ch.tick} ${citizenName(ch.source)} → ${citizenName(ch.target)}: ${ch.dimension} ${ch.delta > 0 ? "+" : ""}${ch.delta} (evt-${ch.event_id})`));
   }
   if (!m.relationship_changes.length) changes.append(el("li", "none yet"));
   $("metrics").replaceChildren(
-    block("Trade offers", offers),
+    block("Trade offers", offers, el("p", `${m.proposed} proposed, including counters`, "hint")),
+    block("Distribution", distribution),
+    block("By job", jobs),
     block("Actual exchanges", exchanges, el("p", `${m.gifts.length} gift${m.gifts.length === 1 ? "" : "s"} given`, "hint")),
     block("Stocks and hunger", stocks, el("p", `Totals: ${m.totals.food} food, ${m.totals.wood} wood, ${m.totals.tools} tools; forest ${m.woodlot_stock} wood`, "hint")),
     block("Relationship changes", changes),
@@ -533,6 +612,10 @@ async function refresh() {
   try {
     const snap = await api("/api/snapshot");
     if (!state.snap || snap.tick !== state.snap.tick) {
+      if (canvas.width !== snap.width * TILE || canvas.height !== snap.height * TILE) {
+        canvas.width = snap.width * TILE;
+        canvas.height = snap.height * TILE;
+      }
       state.from = Object.fromEntries((state.snap?.citizens || snap.citizens).map((c) => [c.id, { x: c.x, y: c.y }]));
       state.glideStart = performance.now();
       state.glideMs = Math.min(400, 1000 / snap.speed);
@@ -580,6 +663,7 @@ $("reset").addEventListener("click", async () => {
 });
 $("exp-type").addEventListener("change", (event) => {
   const drought = event.target.value === "drought";
+  $("exp-days").disabled = !["winter","drought","harvest","wood_shortage","storm"].includes(event.target.value);
   $("exp-severity").disabled = !drought;
   if (!drought) $("exp-severity").value = "mild";
 });
@@ -593,6 +677,7 @@ $("exp-form").addEventListener("submit", async (event) => {
         type: $("exp-type").value,
         severity: $("exp-severity").value,
         duration_days: Number($("exp-days").value),
+        start_tick: Number($("delay").value) > 1 ? state.snap.tick + Number($("delay").value) : null,
       }),
     });
     setStatus(`Scheduled from tick ${e.start_tick}: ${e.public_description}`);
@@ -606,7 +691,8 @@ $("save").addEventListener("click", async () => {
       body: JSON.stringify({ name: $("save-name").value.trim() }),
     });
     setStatus(`Saved as “${r.name}”.`);
-    refreshSaves();
+    await refreshSaves();
+    $("save-list").value = r.name;
   } catch (err) { setStatus(`Not saved: ${err.message}`); }
 });
 $("load").addEventListener("click", async () => {
@@ -631,7 +717,9 @@ canvas.addEventListener("click", (event) => {
   const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
   const pos = citizenPositions(performance.now());
   const offset = spread(pos);
-  const hit = state.snap.citizens.find((c) => Math.hypot(pos[c.id].x * TILE + TILE / 2 + offset[c.id] - x, pos[c.id].y * TILE + TILE / 2 - y) < 16);
+  const distance = c => Math.hypot(pos[c.id].x * TILE + TILE / 2 + offset[c.id] - x,
+                                 pos[c.id].y * TILE + TILE / 2 + offset.y[c.id] - y);
+  const hit = state.snap.citizens.filter(c => distance(c) < 16).sort((a,b) => distance(a)-distance(b))[0];
   if (hit) select(hit.id);
 });
 

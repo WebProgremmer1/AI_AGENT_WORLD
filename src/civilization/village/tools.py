@@ -17,11 +17,12 @@ _ACTION: TypeAdapter[Action] = TypeAdapter(Action)
 ITEMS_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "stone": {"type": "integer", "description": "0 or more"},
         "food": {"type": "integer", "description": "0 or more"},
         "wood": {"type": "integer", "description": "0 or more"},
         "tools": {"type": "integer", "description": "0 or more"},
     },
-    "required": ["food", "wood", "tools"],
+    "required": ["food", "wood", "tools", "stone"],
     "additionalProperties": False,
 }
 GOAL = {
@@ -45,6 +46,13 @@ def _integer(description: str) -> dict[str, Any]:
 
 
 def _tool(name: str, description: str, **properties: dict[str, Any]) -> ToolSpec:
+    if name.endswith("_trade"):
+        properties["message"] = _string("Optional accompanying message. Use empty string for none.")
+    properties["previous_goal_status"] = {
+        "type": "string",
+        "enum": ["achieved", "abandoned", "revised"],
+        "description": "How you assess the previous goal if changing it. Otherwise use revised.",
+    }
     props = {**properties, "current_goal": GOAL, "decision_summary": SUMMARY}
     return ToolSpec(
         name=name,
@@ -108,6 +116,40 @@ ACTION_TOOLS: list[ToolSpec] = [
         "cancel_trade", "Withdraw one of your own pending offers.", offer_id=_string("Offer id.")
     ),
     _tool(
+        "propose_contract",
+        "Promise to deliver goods later. The other citizen must accept. "
+        "An advance is paid on acceptance. Use zeros for no advance.",
+        recipient_id=_string("Citizen id"),
+        delivery=ITEMS_SCHEMA,
+        advance=ITEMS_SCHEMA,
+        due_tick=_integer("Absolute tick, at least 2 ticks and at most 10 days ahead."),
+    ),
+    _tool(
+        "answer_contract",
+        "Accept or decline. Stand near the proposer to pay an advance.",
+        contract_id=_string("Agreement id"),
+        accept={"type": "boolean"},
+    ),
+    _tool(
+        "deliver",
+        "Fulfil an active promise near its recipient by the due tick.",
+        contract_id=_string("Agreement id"),
+    ),
+    _tool("contribute", "Leave food in the public pantry at market.", food=_integer("1 to 20")),
+    _tool(
+        "vote",
+        "Vote once during the current forest ballot.",
+        limit=_integer("1 to 5 wood"),
+        day=_integer("Current day"),
+    ),
+    _tool("repair", "Reopen the storm-damaged workshop at its door with 1 stone or 2 wood."),
+    _tool("quarry", "Collect 1 stone at the quarry door for 10 energy."),
+    _tool(
+        "train",
+        "Change job after training at its workplace, if training is available.",
+        occupation=_string("New job name"),
+    ),
+    _tool(
         "give_gift",
         "Give goods to someone next to you, asking nothing in return.",
         recipient_id=_string("Citizen id."),
@@ -122,8 +164,11 @@ def parse_decision(call: ToolCall) -> Decision:
     args = dict(call.arguments)
     goal = str(args.pop("current_goal", "") or "").strip()
     summary = str(args.pop("decision_summary", "") or "").strip()[:300]
-    action = _ACTION.validate_python({"type": call.name, **args})
-    return Decision(action=action, current_goal=goal or None, summary=summary)
+    status = args.pop("previous_goal_status", "revised")
+    action = _ACTION.validate_python({**args, "type": call.name}, strict=True, extra="forbid")
+    return Decision(
+        action=action, current_goal=goal or None, summary=summary, previous_goal_status=status
+    )
 
 
 BELIEF_TOOL = ToolSpec(

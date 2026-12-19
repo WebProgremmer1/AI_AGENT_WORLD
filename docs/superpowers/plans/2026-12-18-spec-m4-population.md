@@ -68,11 +68,12 @@ def test_bundled_names_and_paths_load():
     with pytest.raises(FileNotFoundError, match="nowhere"):
         load_village("nowhere")
 
+
 def test_three_citizen_mock_run_is_unchanged():
     engine = default_engine(load_village("three_citizens"))
     engine.run(12 * 40)
     m = village_metrics(engine)
-    assert m["offers"] == GOLDEN_OFFERS            # dict by status, recorded in Step 5
+    assert m["offers"] == GOLDEN_OFFERS  # dict by status, recorded in Step 5
     assert {c.id: c.inventory for c in engine.village.citizens.values()} == GOLDEN_INVENTORIES
     assert hashlib.sha256(repr(golden_digest(engine)).encode()).hexdigest() == GOLDEN_SHA
 ```
@@ -342,21 +343,26 @@ CLI: `civilization village-report --villages three_citizens,default --days 12 [-
 
 ```python
 def test_counter_never_changes_decisions():
-    plain = default_engine(load_village("three_citizens")); plain.run(200)
-    counted = counted_engine("three_citizens"); counted.run(200)   # helper wrapping RoutinePolicy
+    plain = default_engine(load_village("three_citizens"))
+    plain.run(200)
+    counted = counted_engine("three_citizens")
+    counted.run(200)  # helper wrapping RoutinePolicy
     assert golden_digest(counted) == golden_digest(plain)
+
 
 def test_counter_counts_first_decisions_and_respects_the_cap():
     row = run_scaling("three_citizens", days=2)
     assert row.llm_calls_capped <= row.llm_calls - row.reflections
-    assert row.llm_calls - row.reflections >= 3            # every citizen's first decision
+    assert row.llm_calls - row.reflections >= 3  # every citizen's first decision
     assert row.reflections == 3 * 2
+
 
 def test_report_has_a_row_per_village():
     rows = [run_scaling("three_citizens", 1), run_scaling("default", 1)]
     assert [r.citizens for r in rows] == [3, 5]
     text = format_report(rows)
     assert "three_citizens" in text and "default" in text
+
 
 def test_unknown_village_is_a_clear_error():
     with pytest.raises(FileNotFoundError, match="nowhere"):

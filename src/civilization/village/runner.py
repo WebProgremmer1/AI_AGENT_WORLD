@@ -35,12 +35,13 @@ class VillageRunner:
             self._thread.start()
 
     def pause(self) -> None:
-        self.playing = False
+        with self.lock:
+            self.playing = False
 
     def step(self, ticks: int = 1) -> list[Event]:
-        if self.playing:
-            raise RuntimeError("pause the simulation before stepping")
         with self.lock:
+            if self.playing:
+                raise RuntimeError("pause the simulation before stepping")
             return self.engine.run(ticks)
 
     def set_speed(self, ticks_per_second: float) -> None:
@@ -81,7 +82,8 @@ class VillageRunner:
         while not self._stop.is_set():
             if self.playing:
                 with self.lock:
-                    self.engine.step()
+                    if self.playing:
+                        self.engine.step()
                 self._stop.wait(1 / self.speed)
             else:
                 self._stop.wait(0.05)

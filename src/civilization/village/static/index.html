@@ -33,15 +33,23 @@
       <div class="map-frame">
         <canvas id="map" width="672" height="480" aria-label="Top-down village map. Click a citizen to inspect them."></canvas>
       </div>
+      <p id="village-life" class="life"></p>
       <p id="error" class="error" role="alert" hidden></p>
       <section class="experiments" aria-labelledby="exp-title">
         <h2 id="exp-title">Experiments</h2>
-        <p class="exp-note">You change the conditions, not the citizens: an event alters production, and each citizen decides what to do about it.</p>
+        <p class="exp-note">Choose an event and its timing. Citizens decide how to respond. Arrivals and discoveries are permanent.</p>
         <form id="exp-form" class="exp-row">
           <label>Event
             <select id="exp-type">
               <option value="drought">Drought</option>
               <option value="harvest">Abundant harvest (+50%)</option>
+              <option value="winter">Winter</option>
+              <option value="storm">Storm damage</option>
+              <option value="discovery">Open a stone quarry</option>
+              <option value="technology">Discover improved tools</option>
+              <option value="new_citizen">New farmer</option>
+              <option value="wealthy_trader">Wealthy merchant</option>
+              <option value="risky_trader">High-risk merchant</option>
               <option value="wood_shortage">Wood shortage (forest halved)</option>
             </select>
           </label>
@@ -52,6 +60,7 @@
             </select>
           </label>
           <label>Days <input id="exp-days" type="number" min="1" max="10" value="2" required></label>
+          <label>Start after ticks <input id="delay" type="number" min="1" max="4000" value="1" required></label>
           <button type="submit">Apply event</button>
         </form>
         <ul id="active-events" class="active-events" aria-live="polite"></ul>
@@ -62,11 +71,30 @@
           <button id="load" type="button">Load</button>
         </div>
         <p id="exp-status" class="exp-status" role="status"></p>
+        <form id="fork" class="exp-row saves">
+          <label>Branch prefix <input id="prefix" value="trial" maxlength="32" required pattern="[A-Za-z0-9_\-]+"></label>
+          <label>Run days <input id="run-days" type="number" value="3" min="1" max="12" required></label>
+          <button id="compare">Compare from save</button>
+        </form>
+        <p class="hint">Run the selected save twice in scripted mode. Only the second run adds the event selected above. Both results become new saves.</p>
+        <div id="comparison" class="metrics-grid" role="status"></div>
+      </section>
+      <section class="metrics" aria-label="Relationships and agreements">
+        <div class="exp-row"><h2>Trust network</h2>
+          <label>View from <select id="focus"></select></label>
+        </div>
+        <p class="hint">Arrows point toward the person being rated. Green shows trust, dashed red shows distrust. Select a name to change the view.</p>
+        <div id="trust"></div>
+        <h2>Agreements</h2>
+        <p class="hint">Accepted promises are due by the end of the named tick. Scripted lending is enabled in the larger villages.</p>
+        <div id="agreements" class="metrics-grid"></div>
       </section>
       <section class="metrics" aria-labelledby="metrics-title">
         <h2 id="metrics-title">Village figures</h2>
-        <p class="exp-note">Counted from the ledger: offers, actual exchanges, hunger, stocks and relationship changes.</p>
+        <p class="exp-note">Figures come from the event log. Each job groups current workers and their full hunger histories.</p>
         <div id="metrics" class="metrics-grid"></div>
+        <h2>Village chronicle</h2>
+        <ol id="chronicle" class="feed"></ol>
       </section>
     </section>
 
@@ -86,5 +114,6 @@
     </aside>
   </main>
   <script src="/static/app.js"></script>
+  <script src="/static/experiments.js"></script>
 </body>
 </html>

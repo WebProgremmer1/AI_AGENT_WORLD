@@ -138,6 +138,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     village_parser.add_argument("--load", help="start from this save in the saves/ folder")
 
+    playback = commands.add_parser("village-replay", help="verify a saved comparison branch")
+    playback.add_argument("name")
+    report = commands.add_parser("village-report", help="compare village populations")
+    report.add_argument("--villages", default="three_citizens,default")
+    report.add_argument("--days", type=int, default=12)
+    report.add_argument("--policy", choices=["mock", "llm"], default="mock")
+
     args = parser.parse_args(argv)
     load_dotenv()
 
@@ -172,6 +179,21 @@ def main(argv: list[str] | None = None) -> int:
 
         store = RunStore(args.db) if args.db else None
         uvicorn.run(create_app(store), host=args.host, port=args.port)
+    elif args.command == "village-replay":
+        from civilization.village.branches import replay
+
+        try:
+            result = replay(Path("saves"), args.name)
+            print(f"Verified {result['events']} events through tick {result['tick']}.")
+        except (FileNotFoundError, ValueError) as err:
+            parser.error(str(err))
+    elif args.command == "village-report":
+        from civilization.village.report import run_report
+
+        try:
+            print(run_report(args.villages.split(","), args.days, args.policy))
+        except (FileNotFoundError, ValueError) as err:
+            parser.error(str(err))
     elif args.command == "village":
         run_village(args.host, args.port, args.ticks, args.policy, args.load, village=args.village)
     return 0

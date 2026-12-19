@@ -171,8 +171,41 @@ Real adaptation is for the LLM policy.
 - Mock reactions: counter for half when giving would leave less than a reserve (farmer: 6 food);
   stop proposing to someone for the rest of the day after two of my offers to them expired.
 
-## Next: spec Milestone 4
-Grow the population from 3 to 5, then 10–20, measuring model-call cost and responsiveness. Add
-Sophie and other profiles, more occupations, contracts and shared resources once their
-prerequisites work. Richer visuals, a relationship network, timeline branching and comparison of
-experiments.
+## Spec Milestone 4 and expanded experiments
+
+The default village adds Sophie and Henry at the shared house on tile (8, 8). They
+start with the same inventories as Emma and Arthur respectively. Job tables, traits,
+starting supplies and housing are in the bundled TOML files. A pending offer keeps its
+partner. Otherwise scripted traders skip paused partners, prefer local producers and
+rotate daily by ID among eligible candidates.
+
+Run `uv run civilization village --village twenty_citizens` for all the expanded mechanics.
+See [the experiment guide](m4-expansion.md) for agreements, training, branch comparison,
+governance, the public pantry, weather, arrivals and resource discoveries.
+
+### Twelve scripted days
+
+`uv run civilization village-report --villages three_citizens,default,ten_citizens,twenty_citizens --days 12`
+
+| Residents | Decisions | Estimated calls including reflections | Mean ms/tick | Max ms/tick | Trades accepted | Hungry citizen-days | End forest | Promises kept / broken |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 3 | 318 | 313 | 0.104 | 0.533 | 19 | 0 | 3 | 0 / 0 |
+| 5 | 505 | 473 | 0.158 | 0.706 | 17 | 0 | 3 | 0 / 0 |
+| 10 | 924 | 927 | 0.390 | 1.891 | 15 | 0 | 27 | 5 / 4 |
+| 20 | 1,872 | 1,881 | 0.909 | 4.116 | 21 | 0 | 27 | 16 / 5 |
+
+The two lumberjacks sometimes exhausted the five-person forest before work completed.
+The larger maps change regrowth, introduce quotas and add food assistance, so these
+runs cannot isolate the effect of population on hunger or trade. The 20-person run
+ended with 17 food in the pantry and three active agreements. Tool calls are estimates
+from decision triggers, with the same counts after the daily cap in these runs. Times
+are machine-dependent and exclude real model latency.
+
+### Verification and limits
+
+The original 480-tick digest passes. Two pre-M4 saves resumed for another 40 ticks.
+Browser checks covered five residents, discovery, decision evidence, a 20-person reload,
+trust focus and independent comparisons. Tests include model doubles, contract deadlines,
+forest competition, dawn voting, training, public meals, arrival, replay and save isolation.
+No live model run was performed. Model requests in flight are not saved. The next
+validation step is an authenticated, budgeted model run.

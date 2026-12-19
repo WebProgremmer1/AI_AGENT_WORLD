@@ -18,6 +18,8 @@ def routine_decision(last: Decision | None, obs: Observation) -> Decision | None
     if last is None or not isinstance(last.action, Work):
         return None
     me = obs.me
+    if obs.available.get("work", "ready") != "ready":
+        return None
     if obs.location != obs.jobs[me.occupation].workplace or (
         me.needs.energy < obs.rules.min_work_energy
     ):
@@ -36,6 +38,18 @@ def triggers(prev: Observation | None, last: Decision | None, obs: Observation) 
     if {e.id for e in obs.active_events} != {e.id for e in prev.active_events}:
         now = "; ".join(e.public_description for e in obs.active_events) or "back to normal"
         reasons.append(f"conditions changed: {now}")
+    if obs.places.keys() != prev.places.keys() or len(obs.citizens) != len(prev.citizens):
+        reasons.append("places or residents changed")
+    if obs.community.get("technologies") != prev.community.get("technologies"):
+        reasons.append("a technology was discovered")
+    if obs.community.get("sharing_custom") != prev.community.get("sharing_custom"):
+        reasons.append("the village sharing custom changed")
+    if obs.contracts != prev.contracts:
+        reasons.append("your agreements changed")
+    if any(prev.tick < k.due_tick - rules.work_ticks <= obs.tick for k in obs.contracts):
+        reasons.append("a delivery deadline is close")
+    if prev.me.occupation != obs.me.occupation:
+        reasons.append("your occupation changed")
     if obs.new_messages:
         senders = sorted({m.sender for m in obs.new_messages})
         reasons.append(

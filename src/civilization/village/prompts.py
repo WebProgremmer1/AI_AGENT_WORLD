@@ -12,6 +12,10 @@ from civilization.village.observation import Observation
 
 def job_line(job: Job, place_name: str, rules: Rules) -> str:
     """One sentence describing what a job does, built from the job itself."""
+    if job.service == "merchant":
+        return "negotiate exchanges using your stock, with no production"
+    if job.service == "builder":
+        return f"work at {place_name} with two wood and one tool to build winter shelter"
     tool = f" (+{rules.tool_bonus} more with a tool)" if job.tool_helps else ""
     if job.inputs:
         used = Items(**job.inputs).describe()
@@ -50,7 +54,7 @@ your job, and only at your workplace.
 {r.hunger_step} per unit.
 - Resting at your own home restores {r.rest_energy_per_tick} energy per tick.
 - The forest holds at most {r.woodlot_capacity} wood and regrows {r.woodlot_regrowth} per day.
-- There is no money. Goods change hands only through accepted trades or gifts, and only \
+- You can contribute at market. Otherwise goods move through accepted trades, promises or gifts \
 when both people stand on the same or a neighbouring tile. Messages and offers reach anyone \
 anywhere, the next tick. Offers expire after one day. Prices are whatever people agree.
 - You can't see other people's inventories or goals. You learn about them from what they say \
@@ -89,6 +93,37 @@ def turn_prompt(obs: Observation) -> str:
         f"You have {inv}{tool}.",
         f"Current goal: {me.current_goal}",
     ]
+    lines.append(
+        f"Absolute tick {obs.tick}. Accepted promises require delivery by the due "
+        "tick or the recipient loses trust. Only accepted terms are binding."
+    )
+    for k in obs.contracts:
+        lines.append(
+            f"{k.id} ({k.status}): {k.proposer} promises {k.delivery.describe()} "
+            f"to {k.recipient} by tick {k.due_tick}. Advance from recipient at "
+            f"acceptance: {k.advance.describe()}."
+        )
+    if r.training_ticks:
+        options = ", ".join(
+            f"{n} at {j.workplace}: {j.product or j.service}" for n, j in obs.jobs.items()
+        )
+        lines.append(f"Training takes {r.training_ticks} ticks. Jobs: {options}.")
+    else:
+        lines.append("Training is unavailable here.")
+    if r.forest_limit:
+        lines.append(f"Your forest allowance today: {r.forest_limit - me.harvested_today} left.")
+    lines.append("Local checks: " + ", ".join(f"{k} — {v}" for k, v in obs.available.items()))
+    public = obs.community
+    if public:
+        lines.append(
+            f"Market pantry: {public['pantry']} food to cover meal shortfalls. "
+            f"Shelter built: {public['sheltered']}. Winter adds 5 work energy and one food "
+            "per meal unless sheltered. A storm closes the workshop until repaired."
+        )
+        if public["sharing_custom"]:
+            lines.append("Sharing surplus food at the market has become a local custom.")
+        if public["ballot"] and not obs.voted:
+            lines.append("Vote today on a 1–5 wood allowance. A majority turnout sets the median.")
     if obs.active_events:
         lines.append("Conditions: " + " ".join(e.public_description for e in obs.active_events))
     if obs.visible_stock:

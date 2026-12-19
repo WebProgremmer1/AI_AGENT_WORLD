@@ -89,7 +89,7 @@ class RelationshipBook(BaseModel):
                         (me, them, "trust", r.trade_trust, f"{name} completed a trade with me")
                     )
                     product = village.job_of(them).product
-                    if getattr(they_gave, product) > 0:
+                    if product and getattr(they_gave, product) > 0:
                         planned.append(
                             (
                                 me,
@@ -99,6 +99,14 @@ class RelationshipBook(BaseModel):
                                 f"{name} traded me {product} they produced",
                             )
                         )
+        elif event.type in ("contract_kept", "contract_broken") and event.actor and event.target:
+            contract = village.contracts.get(str(event.data.get("contract_id")))
+            if contract and contract.outcome_event == event.id:
+                kept = event.type == "contract_kept"
+                delta = r.trade_trust if kept else r.broken_promise_trust
+                name = village.citizens[event.actor].name
+                reason = f"{name} {'kept' if kept else 'broke'} agreement {contract.id}"
+                planned.append((event.target, event.actor, "trust", delta, reason))
         changes = []
         for source, target, dim, delta, reason in planned:
             key = f"{event.id}:{source}->{target}:{dim}"

@@ -15,9 +15,11 @@ moment it arrives (or discarded if it took too long).
 """
 
 import math
+from collections.abc import Callable
 from concurrent.futures import Executor, Future
 from typing import TYPE_CHECKING
 
+from civilization.village import community, contracts
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
@@ -31,6 +33,8 @@ from civilization.village.actions import (
     RejectTrade,
     Rest,
     SendMessage,
+    TradeAction,
+    Train,
     Wait,
     Work,
 )
@@ -39,9 +43,10 @@ from civilization.village.memory import BeliefDraft, MemoryBook, ReflectionConte
 from civilization.village.model import Citizen, Items, Message, TradeOffer, Village
 from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
-from civilization.village.policy import Policy
+from civilization.village.policy import Policy, RoutinePolicy
 from civilization.village.relationships import RelationshipBook, label
 from civilization.village.world_events import (
+    PERMANENT,
     EnvironmentEvent,
     EventRequest,
     active,
@@ -69,10 +74,15 @@ class VillageEngine:
         if set(policies) != set(village.citizens):
             raise ValueError("need exactly one policy per citizen")
         self.village = village
+        self.new_policy: Callable[[], Policy] = RoutinePolicy
         self.policies = policies
         self.executor = executor
+        self.model: str | None = None
         self.policy_mode = policy_mode  # recorded in saves, so policy state restores safely
         self.budget = budget
+        self.branch: dict | None = None
+        self.decisions: list[dict] = []
+        self.last_observation: dict[str, dict] = {}
         self.events: list[Event] = []
         self._next_id = 1
         self._walls = village.walls()
@@ -86,7 +96,11 @@ class VillageEngine:
     def step(self) -> list[Event]:
         v = self.village
         v.tick += 1
-        first_new = self._next_id
+        first_new = len(self.events)
+        if v.tick % v.rules.ticks_per_day == 0:
+            community.close_ballot(self)
+            for worker in v.citizens.values():
+                worker.harvested_today = 0
         self._update_environment()
         order = self.turn_order()
         for cid in order:
@@ -100,7 +114,8 @@ class VillageEngine:
         for cid in order:
             if v.citizens[cid].activity.type in ("idle", "thinking"):
                 self._decide(v.citizens[cid])
-        return [e for e in self.events if e.id >= first_new]
+        contracts.settle_due(self)
+        return self.events[first_new:]
 
     def run(self, ticks: int) -> list[Event]:
         new: list[Event] = []
@@ -112,6 +127,7 @@ class VillageEngine:
         """Validate and schedule an environmental event (experiment panel). Raises ValueError."""
         v = self.village
         event = make_event(request, v.tick, v.rules.ticks_per_day, v.next_env_id)
+        community.check_event(v, event)
         v.next_env_id += 1
         v.environment.append(event)
         self._log(
@@ -155,8 +171,28 @@ class VillageEngine:
             if (m.sender == cid or m.recipient == cid) and m.deliver_tick <= v.tick
         ]
         offers = v.offers.values()
-        mine = [e for e in self.events if e.actor == cid or e.target == cid][-8:]
+        mine = []
+        for event in reversed(self.events):
+            if (
+                event.tick == v.tick
+                and cid == event.target
+                and event.type
+                in {"message_sent", "trade_proposed", "trade_countered", "contract_pending"}
+            ):
+                continue
+            if cid in (event.actor, event.target):
+                mine.append(event)
+                if len(mine) == 8:
+                    break
+        mine.reverse()
         return Observation(
+            community=v.community(),
+            voted=cid in v.votes,
+            available={
+                "work": self.validate(me, Work()) or "ready",
+                "rest": self.validate(me, Rest()) or "ready",
+                "consume": self.validate(me, Consume()) or "ready",
+            },
             tick=v.tick,
             day=v.day,
             ticks_per_day=v.rules.ticks_per_day,
@@ -175,7 +211,7 @@ class VillageEngine:
                 for other, rel in self.relationships.toward(cid).items()
             },
             active_events=[e.model_copy(deep=True) for e in active(v.environment)],
-            recent_results=[e.model_copy() for e in mine],
+            recent_results=[e.model_copy(deep=True) for e in mine],
             citizens=others,
             new_messages=[m.model_copy() for m in received if m.id > me.seen_message_id],
             conversation=[m.model_copy() for m in talk[-CONVERSATION_LENGTH:]],
@@ -183,6 +219,12 @@ class VillageEngine:
                 o.model_copy(deep=True)
                 for o in offers
                 if o.recipient == cid and o.status == "pending" and o.visible_from <= v.tick
+            ],
+            contracts=[
+                k.model_copy(deep=True)
+                for k in v.contracts.values()
+                if k.status in ("pending", "active")
+                and (cid == k.proposer or (cid == k.recipient and v.tick > k.created_tick))
             ],
             my_offers=[
                 o.model_copy(deep=True)
@@ -219,6 +261,9 @@ class VillageEngine:
             "time_of_day": v.tick % v.rules.ticks_per_day,
             "width": v.width,
             "height": v.height,
+            "forest_limit": v.rules.forest_limit,
+            "training_ticks": v.rules.training_ticks,
+            "community": v.community(),
             "population": len(v.citizens),
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
@@ -276,6 +321,8 @@ class VillageEngine:
                     self.memory.records[i].model_dump() for i in self.memory.semantic.get(cid, [])
                 ],
             },
+            "decisions": [d for d in self.decisions if d["citizen"] == cid][-10:],
+            "goal_history": [e.model_dump() for e in involved if e.type == "goal_changed"][-10:],
             "recent_events": [e.model_dump() for e in involved][-recent:],
             "messages": [m.model_dump() for m in talk][-15:],
             "offers": [o.model_dump() for o in trades][-10:],
@@ -291,11 +338,15 @@ class VillageEngine:
                 self._log(
                     "environment_ended",
                     None,
-                    f"Conditions are back to normal: the {event.type.replace('_', ' ')} is over.",
+                    f"The {event.type.replace('_', ' ')} is over.",
                     env_id=event.id,
                 )
             elif event.status == "scheduled" and v.tick >= event.start_tick:
                 event.status = "active"
+                if event.type in PERMANENT:
+                    community.introduce(self, event)
+                    event.status = "ended"
+                    event.end_tick = v.tick
                 if event.type == "wood_shortage":
                     v.woodlot_stock = int(v.woodlot_stock * event.parameters["woodlot_fraction"])
                 self._log("environment_started", None, event.public_description, env_id=event.id)
@@ -307,6 +358,30 @@ class VillageEngine:
             if not act.path:
                 place = self.village.buildings[act.destination or ""]
                 self._log("arrived", c.id, f"{c.name} arrived at {place.name}.")
+                self._become_idle(c)
+        elif act.type == "training":
+            act.remaining_ticks -= 1
+            if act.remaining_ticks <= 0:
+                job = self.village.jobs.get(act.training_for or "")
+                if (
+                    job
+                    and c.tile == self.village.buildings[job.workplace].door
+                    and not (
+                        self.village.storm
+                        and self.village.buildings[job.workplace].kind == "workshop"
+                    )
+                ):
+                    old = c.occupation
+                    c.occupation = act.training_for
+                    self._log(
+                        "trained",
+                        c.id,
+                        f"{c.name} changed from {old} to {c.occupation}.",
+                        previous=old,
+                        occupation=c.occupation,
+                    )
+                else:
+                    self._log("training_failed", c.id, f"{c.name} left training.", success=False)
                 self._become_idle(c)
         elif act.type == "working":
             act.remaining_ticks -= 1
@@ -356,10 +431,18 @@ class VillageEngine:
         for cid in order:
             c = v.citizens[cid]
             c.messages_sent_today = 0
-            if c.count("food") >= r.daily_food:
-                c.inventory["food"] -= r.daily_food
+            meal = r.daily_food + int(v.winter and not v.sheltered)
+            shortage = max(0, meal - c.count("food"))
+            if shortage and v.pantry >= shortage:
+                v.pantry -= shortage
+                c.inventory["food"] += shortage
+                self._log(
+                    "pantry_meal", cid, f"{c.name} received {shortage} public food.", food=shortage
+                )
+            if c.count("food") >= meal:
+                c.inventory["food"] -= meal
                 c.needs.hunger = max(0, c.needs.hunger - r.hunger_step)
-                self._log("daily_meal", c.id, f"{c.name} ate the daily meal.", food=-r.daily_food)
+                self._log("daily_meal", c.id, f"{c.name} ate the daily meal.", food=-meal)
             else:
                 c.needs.hunger = min(100, c.needs.hunger + r.hunger_step)
                 self._log(
@@ -434,6 +517,33 @@ class VillageEngine:
         obs.recall = self.memory.retrieve(
             c.id, people, tags, self.village.tick, self.village.rules.ticks_per_day
         )
+        # A newly proposed agreement or offer reaches the recipient next tick.
+        for group in (obs.recall.working, obs.recall.episodic):
+            group[:] = [
+                m
+                for m in group
+                if not (
+                    m.created_tick == self.village.tick
+                    and m.participants
+                    and m.participants[0] != c.id
+                    and m.details.get("event_type")
+                    in ("trade_proposed", "trade_countered", "contract_pending")
+                )
+            ]
+        self.last_observation[c.id] = {
+            "tick": obs.tick,
+            "location": obs.location,
+            "energy": c.needs.energy,
+            "hunger": c.needs.hunger,
+            "inventory": dict(c.inventory),
+            "events": [event.id for event in obs.active_events],
+            "messages": [m.id for m in obs.new_messages],
+            "offers": [o.id for o in obs.offers_for_me],
+            "memories": [
+                m.memory_id
+                for m in (*obs.recall.working, *obs.recall.episodic, *obs.recall.beliefs)
+            ],
+        }
         return obs
 
     # --- reflection ---------------------------------------------------------------
@@ -488,11 +598,30 @@ class VillageEngine:
 
     def _apply_decision(self, c: Citizen, decision: Decision) -> None:
         if decision.current_goal and decision.current_goal != c.current_goal:
+            previous = c.current_goal
             c.current_goal = decision.current_goal
-            self._log("goal_changed", c.id, f"{c.name}'s goal is now: {c.current_goal}")
+            self._log(
+                "goal_changed",
+                c.id,
+                f"{c.name}'s goal is now: {c.current_goal}",
+                previous=previous,
+                reported_status=decision.previous_goal_status,
+                summary=decision.summary,
+                next_event=self._next_id + 1,
+            )
         c.last_summary = decision.summary
         action = decision.action
         error = self.validate(c, action)
+        self.decisions.append(
+            {
+                "tick": self.village.tick,
+                "citizen": c.id,
+                "decision": decision.model_dump(),
+                "event_id": self._next_id,
+                "error": error,
+                "observation": self.last_observation.get(c.id, {}),
+            }
+        )
         if error is not None:
             self._log(
                 "rejected",
@@ -510,6 +639,22 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, community.CivicAction):
+            return community.validate(v, c, action)
+        if isinstance(action, TradeAction) and action.message:
+            if error := self._check_message(c, action):
+                return error
+        if isinstance(action, contracts.ContractAction):
+            return contracts.validate(self, c, action)
+        if isinstance(action, Train):
+            job = v.jobs.get(action.occupation)
+            if not r.training_ticks or not job or action.occupation == c.occupation:
+                return "choose a different available occupation in a village with training"
+            if v.storm and v.buildings[job.workplace].kind == "workshop":
+                return "workshop closed for repairs"
+            if c.tile != v.buildings[job.workplace].door:
+                return f"train at the {job.workplace}"
+            return None
         if isinstance(action, MoveTo):
             place = v.buildings.get(action.destination_id)
             if place is None:
@@ -558,6 +703,8 @@ class VillageEngine:
         offer = v.offers.get(action.offer_id)
         if offer is None:
             return f"there is no offer {action.offer_id!r}"
+        if offer.status == "pending" and offer.expires_at <= v.tick:
+            return f"offer {offer.id} has expired"
         if offer.status != "pending":
             return f"offer {offer.id} is already {offer.status}"
         if isinstance(action, CancelTrade):
@@ -584,9 +731,12 @@ class VillageEngine:
             return f"there is no citizen {other!r}"
         return None
 
-    def _check_message(self, c: Citizen, action: SendMessage) -> str | None:
+    def _check_message(self, c: Citizen, action: SendMessage | TradeAction) -> str | None:
         r = self.village.rules
-        if len(action.text) > r.max_message_length:
+        text = action.text if isinstance(action, SendMessage) else action.message
+        if not text.strip():
+            return "message cannot be blank"
+        if len(text) > r.max_message_length:
             return f"messages can be at most {r.max_message_length} characters"
         if c.messages_sent_today >= r.max_messages_per_day:
             return f"already sent {r.max_messages_per_day} messages today"
@@ -633,7 +783,23 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, MoveTo):
+        if isinstance(action, community.CivicAction):
+            community.apply(self, c, action, why)
+        elif isinstance(action, contracts.ContractAction):
+            contracts.apply(self, c, action, why)
+        elif isinstance(action, Train):
+            act.type = "training"
+            act.training_for = action.occupation
+            act.destination = v.jobs[action.occupation].workplace
+            act.remaining_ticks = r.training_ticks
+            self._log(
+                "training_started",
+                c.id,
+                f"{c.name} began training as a {action.occupation}.",
+                summary=why,
+                occupation=action.occupation,
+            )
+        elif isinstance(action, MoveTo):
             place = v.buildings[action.destination_id]
             path = self._path(c, place.door) or []
             act.type, act.destination, act.path = "moving", place.id, path
@@ -765,6 +931,12 @@ class VillageEngine:
                 **action.items.nonzero(),
             )
 
+        if isinstance(action, TradeAction) and action.message:
+            offer = v.offers[self.events[-1].data["offer_id"]]
+            other = offer.recipient if c.id == offer.proposer else offer.proposer
+            self._apply(c, SendMessage(recipient_id=other, text=action.message), why)
+            v.messages[-1].offer_id = offer.id
+
     def _new_offer(
         self,
         proposer: str,
@@ -793,7 +965,7 @@ class VillageEngine:
     def _transfer(giver: Citizen, receiver: Citizen, items: Items) -> None:
         for item, n in items.nonzero().items():
             giver.inventory[item] -= n
-            receiver.inventory[item] += n
+            receiver.inventory[item] = receiver.count(item) + n
 
     def _complete_work(self, c: Citizen) -> None:
         """Revalidate inputs, then apply the actual output in one go (spec §7)."""
@@ -805,6 +977,19 @@ class VillageEngine:
             )
             return
         job = v.job_of(c.id)
+        if job.service == "builder":
+            c.inventory["wood"] -= 2
+            c.inventory["tools"] -= 1
+            v.sheltered = True
+            c.needs.energy = max(0, c.needs.energy - r.work_energy_cost - 5 * int(v.winter))
+            self._log(
+                "shelter_built",
+                c.id,
+                f"{c.name} insulated the village for winter.",
+                wood=-2,
+                tools=-1,
+            )
+            return
         using_tool = c.activity.use_tool and c.equipped_tool_uses > 0 and job.tool_helps
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
@@ -812,14 +997,17 @@ class VillageEngine:
         amount = self._yield(job.amount + bonus, hungry and job.hunger_halves, conditions)
         if job.draws_from_forest:
             amount = min(amount, v.woodlot_stock)
+            if r.forest_limit:
+                amount = min(amount, r.forest_limit - c.harvested_today)
+                c.harvested_today += amount
             v.woodlot_stock -= amount
         delta: dict[str, int] = {}
         for item, n in job.inputs.items():
             c.inventory[item] -= n
             delta[item] = -n
-        c.inventory[job.product] += amount
+        c.inventory[job.product] = c.count(job.product) + amount
         delta[job.product] = delta.get(job.product, 0) + amount
-        c.needs.energy = max(0, c.needs.energy - r.work_energy_cost)
+        c.needs.energy = max(0, c.needs.energy - r.work_energy_cost - 5 * int(v.winter))
         made = ", ".join(f"{n:+d} {item}" for item, n in delta.items())
         note = " (tool used)" if using_tool else ""
         note += " (hungry: output halved)" if hungry and job.hunger_halves else ""
@@ -835,12 +1023,24 @@ class VillageEngine:
 
     def _missing_inputs(self, c: Citizen) -> str | None:
         job = self.village.job_of(c.id)
+        v = self.village
+        if v.storm and v.buildings[job.workplace].kind == "workshop":
+            return "the workshop is storm-damaged"
+        if job.service == "merchant":
+            return "merchants trade goods instead of producing them"
+        if job.service == "builder":
+            if v.sheltered:
+                return "the winter shelter is already built"
+            return self._lacks(c, Items(wood=2, tools=1), "building requires")
         if any(c.count(item) < n for item, n in job.inputs.items()):
             have = Items(**{item: c.count(item) for item in job.inputs})
             return (
                 f"needs {Items(**job.inputs).describe()} to work as a {c.occupation} "
                 f"(has {have.describe()})"
             )
+        limit = self.village.rules.forest_limit
+        if job.draws_from_forest and limit and c.harvested_today >= limit:
+            return "daily forest allowance reached"
         if job.draws_from_forest and self.village.woodlot_stock <= 0:
             return "the forest has no wood left"
         return None

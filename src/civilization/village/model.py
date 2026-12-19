@@ -13,10 +13,13 @@ Tile = tuple[int, int]
 ITEMS: tuple[str, ...] = ("food", "wood", "tools")
 
 
+RESOURCES = (*ITEMS, "stone")
+
+
 class Rules(BaseModel):
     """Tunable numbers. Defaults are the spec's §4 starting values."""
 
-    ticks_per_day: int = 40
+    ticks_per_day: int = Field(40, ge=1)
     work_ticks: int = 3
     farm_yield: int = 3
     wood_yield: int = 3
@@ -39,6 +42,11 @@ class Rules(BaseModel):
     max_trade_qty: int = 20
     trade_distance: int = 1  # same or neighbouring tile
     max_decision_age: int = 10  # ticks before a slow decision is discarded as stale
+    training_ticks: int | None = Field(None, ge=2)
+    forest_limit: int | None = Field(None, ge=1)  # per citizen, per day
+    scripted_contracts: bool = False
+    council: bool = False
+    broken_promise_trust: int = -12
     # relationships (M3): applied once per resolved event, clamped to -100..100
     gift_affinity: int = 10  # the recipient's affinity toward the giver
     trade_trust: int = 3  # both sides of a completed trade
@@ -49,8 +57,9 @@ class Job(BaseModel):
     """What one kind of work does. Jobs live in the village file (spec M4)."""
 
     workplace: str  # building id
-    product: str  # one of ITEMS
-    amount: int = Field(ge=1)  # base output per work action
+    product: str | None = None
+    service: Literal["builder", "merchant"] | None = None
+    amount: int = Field(1, ge=1)  # base output per work action
     inputs: dict[str, int] = {}  # consumed per work action
     tool_helps: bool = False
     hunger_halves: bool = True
@@ -78,15 +87,17 @@ def default_jobs(rules: Rules) -> dict[str, Job]:
     }
 
 
-class Items(BaseModel):
+class Items(BaseModel, extra="forbid", strict=True):
     """A bundle of goods. Quantities are non-negative integers."""
 
     food: int = Field(0, ge=0)
     wood: int = Field(0, ge=0)
     tools: int = Field(0, ge=0)
 
+    stone: int = Field(0, ge=0)
+
     def total(self) -> int:
-        return self.food + self.wood + self.tools
+        return self.food + self.wood + self.tools + self.stone
 
     def nonzero(self) -> dict[str, int]:
         return {k: v for k, v in self.model_dump().items() if v}
@@ -99,11 +110,27 @@ class Items(BaseModel):
         return ", ".join(parts) if parts else "nothing"
 
 
+class Contract(BaseModel):
+    """The proposer owes delivery. The recipient may pay an advance at acceptance."""
+
+    id: str
+    proposer: str
+    recipient: str
+    delivery: Items
+    advance: Items
+    created_tick: int
+    due_tick: int
+    status: Literal["pending", "active", "declined", "expired", "kept", "broken"] = "pending"
+    accepted_tick: int | None = None
+    outcome_event: int | None = None
+
+
 class Message(BaseModel):
     id: int
     sender: str
     recipient: str
     text: str
+    offer_id: str | None = None
     sent_tick: int
     deliver_tick: int
 
@@ -142,7 +169,7 @@ class Rect(BaseModel):
 class Building(Rect):
     id: str
     name: str
-    kind: Literal["farm", "forest", "workshop", "market", "home"]
+    kind: Literal["farm", "forest", "workshop", "market", "home", "quarry"]
     door: Tile
     solid: bool = True  # the footprint blocks walking, except the door tile
 
@@ -167,9 +194,12 @@ class Needs(BaseModel):
 
 
 class Activity(BaseModel):
-    type: Literal["idle", "thinking", "moving", "working", "resting", "waiting"] = "idle"
+    type: Literal["idle", "thinking", "moving", "working", "training", "resting", "waiting"] = (
+        "idle"
+    )
     destination: str | None = None
     path: list[Tile] = []
+    training_for: str | None = None
     remaining_ticks: int = 0
     use_tool: bool = False
 
@@ -191,17 +221,22 @@ class Citizen(BaseModel):
     equipped_tool_uses: int = 0
     activity: Activity = Activity()
     last_summary: str = ""
+    harvested_today: int = 0
     messages_sent_today: int = 0
     seen_message_id: int = 0  # messages up to this id were shown to the policy
 
     @model_validator(mode="after")
     def _fill_inventory(self) -> "Citizen":
-        unknown = set(self.inventory) - set(ITEMS)
+        unknown = set(self.inventory) - set(RESOURCES)
         if unknown:
             raise ValueError(f"unknown items {sorted(unknown)}")
         if any(n < 0 for n in self.inventory.values()):
             raise ValueError("inventory cannot be negative")
-        self.inventory = {item: self.inventory.get(item, 0) for item in ITEMS}
+        self.inventory = {
+            item: self.inventory.get(item, 0)
+            for item in RESOURCES
+            if item in ITEMS or item in self.inventory
+        }
         return self
 
     @property
@@ -223,6 +258,12 @@ class Village(BaseModel):
     woodlot_stock: int = 30
     messages: list[Message] = []
     offers: dict[str, TradeOffer] = {}
+    votes: dict[str, int] = {}
+    pantry: int = Field(0, ge=0)
+    contributions: dict[str, int] = {}
+    sheltered: bool = False
+    technologies: list[str] = []
+    contracts: dict[str, Contract] = {}
     next_message_id: int = 1
     next_offer_id: int = 1
     environment: list[EnvironmentEvent] = []  # scheduled, active and ended events
@@ -236,13 +277,28 @@ class Village(BaseModel):
         for name, job in self.jobs.items():
             if job.workplace not in self.buildings:
                 raise ValueError(f"job {name}: unknown workplace {job.workplace!r}")
-            if job.product not in ITEMS:
+            if job.service and (job.product or job.inputs or job.draws_from_forest):
+                raise ValueError(f"job {name}: a service cannot also produce goods")
+            if not job.service and job.product not in RESOURCES:
                 raise ValueError(f"job {name}: unknown product {job.product!r}")
             for item, n in job.inputs.items():
-                if item not in ITEMS:
+                if item not in RESOURCES:
                     raise ValueError(f"job {name}: unknown input item {item!r}")
                 if n < 1:
                     raise ValueError(f"job {name}: input {item} must be positive, got {n}")
+        if any(cid != c.id for cid, c in self.citizens.items()):
+            raise ValueError("citizen id mismatch")
+        for k, deal in self.contracts.items():
+            if (
+                k != deal.id
+                or deal.proposer not in self.citizens
+                or deal.recipient not in self.citizens
+                or deal.proposer == deal.recipient
+                or not deal.delivery.total()
+                or deal.due_tick <= deal.created_tick
+                or (deal.status == "active" and deal.accepted_tick is None)
+            ):
+                raise ValueError(f"invalid contract {k}")
         for b in self.buildings.values():
             if b.door not in b.tiles():
                 raise ValueError(f"{b.id}: door {b.door} is outside the building")
@@ -262,6 +318,29 @@ class Village(BaseModel):
     @property
     def day(self) -> int:
         return self.tick // self.rules.ticks_per_day
+
+    @property
+    def winter(self) -> bool:
+        return any(e.type == "winter" and e.status == "active" for e in self.environment)
+
+    @property
+    def storm(self) -> bool:
+        return any(e.type == "storm" and e.status == "active" for e in self.environment)
+
+    def community(self) -> dict:
+        return {
+            "pantry": self.pantry,
+            "sheltered": self.sheltered,
+            "technologies": self.technologies[:],
+            "contributors": len(self.contributions),
+            "donated": sum(self.contributions.values()),
+            "sharing_custom": len(self.contributions) >= 3
+            and sum(self.contributions.values()) >= 6,
+            "ballot": self.rules.council and self.day % 4 == 3,
+            "votes": len(self.votes),
+            "storm": self.storm,
+            "winter": self.winter,
+        }
 
     def walls(self) -> set[Tile]:
         blocked: set[Tile] = set()
@@ -316,8 +395,12 @@ def load_village(source: str | Path | None = None) -> Village:
         text = path.read_text()
     data = tomllib.loads(text)
     buildings = {b["id"]: Building(**b) for b in data.get("buildings", [])}
+    if len(buildings) != len(data.get("buildings", [])):
+        raise ValueError("duplicate building id")
     citizens = {}
     for c in data.get("citizens", []):
+        if c["id"] in citizens or c["home"] not in buildings:
+            raise ValueError(f"duplicate citizen or unknown home for {c['id']}")
         door = buildings[c["home"]].door
         citizens[c["id"]] = Citizen(**c, x=door[0], y=door[1])
     rules = Rules(**data.get("rules", {}))

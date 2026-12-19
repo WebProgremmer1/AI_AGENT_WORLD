@@ -172,3 +172,29 @@ button.quiet { border-color: transparent; text-decoration: underline; background
 
 .feed .env { font-weight: 600; color: #7a5317; }
 .feed .env::before { content: "☀ "; }
+
+.stage { min-width: 0; }
+.citizens { max-height: 420px; overflow-y: auto; }
+#trust, #agreements, #comparison, .metrics-grid > div { min-width: 0; overflow-x: auto; }
+#trust svg { display: block; min-width: 410px; width: 100%; max-height: 540px; margin: 8px auto; }
+#trust g[role] { cursor: pointer; }
+#trust g[role]:hover rect { stroke: var(--straw); stroke-width: 2px; }
+#trust text { font: 600 14px var(--sans); }
+#agreements, #comparison { display: block; max-height: 300px; overflow: auto; }
+#agreements th, #comparison th { position: sticky; top: 0; background: var(--lichen); }
+#fork { margin-bottom: 8px; }
+#run-days { width: 70px; }
+#save-list { max-width: 230px; }
+.exp-row h2 { margin: 0 auto 4px 0; }
+#agreements .broken { color: var(--alert); }
+
+#delay { width: 80px; }
+.tabs { flex-wrap: wrap; }
+.tabs button { font-size: 13px; padding-inline: 6px; }
+.life { font-size: 14px; color: var(--pine-soft); margin: 8px 0; }
+.history { max-height: 450px; overflow-y: auto; font-size: 14px; }
+.history p { margin: 3px 0 8px; }
+.history strong { display: block; padding-top: 8px; border-top: 1px solid var(--lichen-deep); }
+.distribution { background: var(--lichen-deep); border-radius: 4px; height: 16px; display: flex; overflow: hidden; margin: 4px 0 9px; }
+.metrics-grid { grid-template-columns: repeat(auto-fit,minmax(min(280px,100%),1fr)); }
+#metrics { margin-bottom: 18px; }

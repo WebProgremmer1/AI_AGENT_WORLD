@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from civilization.village.events import Event
-from civilization.village.model import ITEMS, Items, Village
+from civilization.village.model import RESOURCES, Items, Village
 
 WORKING_SIZE = 8
 EPISODIC_CAP = 200
@@ -23,6 +23,10 @@ RECALL_EPISODIC = 5
 RECALL_BELIEFS = 3
 
 SALIENCE: dict[str, float] = {
+    "contract_kept": 0.8,
+    "contract_broken": 0.95,
+    "contract_active": 0.8,
+    "trained": 0.7,
     "gift_given": 0.85,
     "trade_accepted": 0.7,
     "trade_rejected": 0.55,
@@ -57,7 +61,14 @@ NOT_REMEMBERED = {
     "environment_scheduled",
     "decision_discarded",
 }
-PUBLIC = {"environment_started", "environment_ended"}
+PUBLIC = {
+    "environment_started",
+    "environment_ended",
+    "ballot_result",
+    "shelter_built",
+    "workshop_repaired",
+    "sharing_custom",
+}
 
 Kind = Literal["working", "episodic", "semantic"]
 Provenance = Literal["personally_observed", "reported_statement", "inference"]
@@ -241,7 +252,7 @@ def _num(memory_id: str) -> int:
 
 
 def _items_of(data: dict[str, int | str]) -> Items:
-    return Items(**{k: int(v) for k, v in data.items() if k in ITEMS})
+    return Items(**{k: int(v) for k, v in data.items() if k in RESOURCES})
 
 
 def _first_person(message: str, name: str) -> str:
@@ -266,7 +277,7 @@ def _describe(
 
     if kind == "gift_given":
         what = _items_of(event.data).describe()
-        details.update({k: v for k, v in event.data.items() if k in ITEMS})
+        details.update({k: v for k, v in event.data.items() if k in RESOURCES})
         if cid == actor:
             return f"I gave {other} {what} as a gift.", "personally_observed", details
         return f"{other} gave me {what} as a gift.", "personally_observed", details
@@ -319,7 +330,7 @@ def _describe(
             details["env_type"] = env.type
         return event.message, "personally_observed", details
     if kind == "work_completed":
-        details.update({k: v for k, v in event.data.items() if k in ITEMS})
+        details.update({k: v for k, v in event.data.items() if k in RESOURCES})
     if cid == actor:
         return _first_person(event.message, me.name), "personally_observed", details
     return event.message, "personally_observed", details
@@ -328,7 +339,7 @@ def _describe(
 def _tags(event: Event, details: dict[str, int | str]) -> list[str]:
     tags: set[str] = set()
     for key in list(event.data) + list(details):
-        for item in ITEMS:
+        for item in RESOURCES:
             if key == item or key.endswith(f"_{item}"):
                 tags.add(item)
     kind = event.type

@@ -79,7 +79,7 @@ class VillageLLMPolicy:
             except LLMError as err:
                 if err.fatal:
                     raise
-                return self._fallback(trace, f"the model was unavailable ({err})")
+                return self._fallback(trace, "the model was unavailable")
             trace.calls += 1
             trace.usage = trace.usage + response.usage
             if self.budget is not None:

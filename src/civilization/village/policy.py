@@ -17,13 +17,21 @@ from typing import Protocol
 
 from civilization.village.actions import (
     AcceptTrade,
+    AnswerContract,
     Consume,
+    Contribute,
     CounterTrade,
     Decision,
+    Deliver,
     MoveTo,
+    ProposeContract,
     ProposeTrade,
+    Quarry,
     RejectTrade,
+    Repair,
     Rest,
+    Train,
+    Vote,
     Wait,
     Work,
 )
@@ -43,6 +51,7 @@ class RoutinePolicy:
         self.proposed_on_day: dict[str, int] = {}  # partner -> day of my last offer to them
         self.expired_streak: dict[str, int] = {}  # partner -> my offers to them expired in a row
         self.skip_until_day: dict[str, int] = {}  # partner -> don't propose before this day
+        self.shared_day = -1
         self.seen_event_id = 0
 
     STATE = (
@@ -50,6 +59,7 @@ class RoutinePolicy:
         "proposed_on_day",
         "expired_streak",
         "skip_until_day",
+        "shared_day",
         "seen_event_id",
     )
 
@@ -68,6 +78,14 @@ class RoutinePolicy:
         me, rules = obs.me, obs.rules
         if obs.visible_stock.get("wood") == 0:
             self.forest_empty_on_day = obs.day
+        if agreement := self._agreements(obs):
+            return agreement
+        if obs.community.get("ballot") and not obs.voted:
+            draw = obs.jobs[me.occupation].draws_from_forest
+            return Decision(
+                action=Vote(limit=3 if draw else 2, day=obs.day),
+                summary="(scripted) Voting on a daily forest limit.",
+            )
         if pause := self._track_answers(obs):
             return pause
         if answer := self._answer_offers(obs):
@@ -79,17 +97,155 @@ class RoutinePolicy:
                 return Decision(action=MoveTo(destination_id=me.home), summary="Tired; going home.")
             ticks = math.ceil((100 - me.needs.energy) / rules.rest_energy_per_tick)
             return Decision(action=Rest(duration=ticks), summary="Resting until I'm fresh.")
+        job = obs.jobs[me.occupation]
+        if (
+            rules.training_ticks
+            and not me.count("food")
+            and me.needs.hunger >= rules.hungry_at
+            and job.product != "food"
+            and not obs.contracts
+        ):
+            # Retrain only after sustained hunger, at an actual food workplace.
+            options = [
+                (name, j) for name, j in obs.jobs.items() if j.product == "food" and not j.inputs
+            ]
+            if options:
+                name, target = min(options, key=lambda pair: pair[1].workplace != job.workplace)
+                if obs.location != target.workplace:
+                    return Decision(
+                        action=MoveTo(destination_id=target.workplace),
+                        summary="(scripted) Going to learn to produce food.",
+                    )
+                return Decision(
+                    action=Train(occupation=name),
+                    current_goal="Secure a food supply through work.",
+                    summary="(scripted) Hunger prompted me to retrain.",
+                )
+        if project := self._community(obs):
+            return project
         if trade := self._seek_trade(obs):
             return trade
-        job = obs.jobs[me.occupation]
-        if job.inputs.get("wood", 0) > me.count("wood"):
-            return self._idle(obs, f"I have no wood to make {job.product}.")
+        if job.service == "merchant" or (
+            job.service == "builder"
+            and (obs.community.get("sheltered") or me.count("wood") < 2 or not me.count("tools"))
+        ):
+            if obs.location != "market":
+                return Decision(action=MoveTo(destination_id="market"), summary="Going to market.")
+            return Decision(action=Wait(duration=4), summary="Waiting for offers at market.")
+        if obs.community.get("storm") and obs.places[job.workplace].kind == "workshop":
+            return Decision(action=Wait(duration=3), summary="Waiting for workshop repairs.")
+        if (
+            job.draws_from_forest
+            and rules.forest_limit
+            and me.harvested_today >= rules.forest_limit
+        ):
+            return self._idle(obs, "I've gathered my share for today.")
+        if any(me.count(item) < n for item, n in job.inputs.items()):
+            return self._idle(obs, f"I lack inputs to make {job.product}.")
         if job.draws_from_forest and self.forest_empty_on_day == obs.day:
             return self._idle(obs, "The forest is empty; waiting for it to regrow.")
         work_site = job.workplace
         if obs.location != work_site:
             return Decision(action=MoveTo(destination_id=work_site), summary="Heading to work.")
         return Decision(action=Work(), summary="Working.")
+
+    def _community(self, obs: Observation) -> Decision | None:
+        me = obs.me
+        job = obs.jobs[me.occupation]
+        if obs.community.get("storm") and (job.service == "builder" or job.workplace == "workshop"):
+            if me.count("stone") or me.count("wood") >= 2:
+                if obs.location == "workshop":
+                    return Decision(action=Repair(), summary="Repairing the damaged workshop.")
+                return Decision(
+                    action=MoveTo(destination_id="workshop"), summary="Heading to repair."
+                )
+            if "quarry" in obs.places:
+                if obs.location == "quarry":
+                    return Decision(action=Quarry(), summary="Gathering repair materials.")
+                return Decision(
+                    action=MoveTo(destination_id="quarry"), summary="Looking for stone."
+                )
+        if (
+            obs.rules.council
+            and obs.day != self.shared_day
+            and me.count("food") >= 12
+            and obs.community.get("pantry", 0) < len(obs.citizens)
+            and not obs.my_offers
+            and not obs.contracts
+            and "market" in obs.places
+        ):
+            if obs.location != "market":
+                return Decision(
+                    action=MoveTo(destination_id="market"),
+                    summary="Taking spare food to the pantry.",
+                )
+            self.shared_day = obs.day
+            return Decision(action=Contribute(food=2), summary="(scripted) Sharing surplus food.")
+        return None
+
+    def _agreements(self, obs: Observation) -> Decision | None:
+        """Scripted credit for a nearby worker short of food. Never peek at another stock."""
+        me, r = obs.me, obs.rules
+        for k in sorted(obs.contracts, key=lambda deal: deal.due_tick):
+            if k.status == "pending" and me.id == k.recipient:
+                can_pay = all(
+                    me.count(i) >= n + (2 if i == "food" else 0)
+                    for i, n in k.advance.nonzero().items()
+                )
+                partner = self._person(obs, k.proposer)
+                if can_pay and k.advance.total() and partner.distance > r.trade_distance:
+                    continue
+                return Decision(
+                    action=AnswerContract(
+                        contract_id=k.id, accept=can_pay and obs.tick < k.due_tick
+                    ),
+                    summary="(scripted) Checking my reserves before agreeing.",
+                )
+            if k.proposer != me.id:
+                continue
+            partner = self._person(obs, k.recipient)
+            if k.status == "active":
+                if any(me.count(i) < n for i, n in k.delivery.nonzero().items()):
+                    continue
+                if partner.distance <= r.trade_distance:
+                    return Decision(
+                        action=Deliver(contract_id=k.id),
+                        summary="(scripted) Delivering the goods I promised.",
+                    )
+                if partner.location:
+                    return Decision(
+                        action=MoveTo(destination_id=partner.location),
+                        summary="(scripted) Going to deliver my promise.",
+                    )
+            elif partner.distance <= r.trade_distance:
+                return Decision(action=Wait(), summary="Waiting for an answer.")
+        job = obs.jobs[me.occupation]
+        if (
+            (r.scripted_contracts or job.service == "merchant")
+            and (job.product not in (None, "food") or job.service == "merchant")
+            and me.count("food") <= 1
+            and not obs.contracts
+            and not obs.my_offers
+        ):
+            for person in obs.citizens:
+                if (
+                    person.distance <= r.trade_distance
+                    and obs.jobs[person.occupation].product == "food"
+                    and self.proposed_on_day.get(person.id) != obs.day
+                ):
+                    self.proposed_on_day[person.id] = obs.day
+                    return Decision(
+                        action=ProposeContract(
+                            recipient_id=person.id,
+                            delivery=Items(**{job.product: min(job.amount, 2)})
+                            if job.product
+                            else Items(tools=1),
+                            advance=Items(food=2),
+                            due_tick=obs.tick + 2 * obs.ticks_per_day,
+                        ),
+                        summary="(scripted) Asking for food against future production.",
+                    )
+        return None
 
     # --- barter -------------------------------------------------------------------
 
@@ -133,6 +289,11 @@ class RoutinePolicy:
                     action=RejectTrade(offer_id=offer.id), summary="I can't spare that."
                 )
             if offer.parent_id is None and (short := self._scarce(obs, offer.requests)):
+                if len(obs.my_offers) >= obs.rules.max_open_offers:
+                    return Decision(
+                        action=RejectTrade(offer_id=offer.id),
+                        summary="I cannot open another counter-offer.",
+                    )
                 item, ask = short
                 gives = offer.requests.model_copy(update={item: ask})
                 return Decision(
@@ -145,24 +306,47 @@ class RoutinePolicy:
                 return Decision(action=AcceptTrade(offer_id=offer.id), summary="A fair exchange.")
         return None
 
+    def _choose_partner(self, obs: Observation, item: str) -> PublicCitizen | None:
+        makers = sorted(
+            (p for p in obs.citizens if obs.jobs[p.occupation].product == item), key=lambda p: p.id
+        )
+        for person in makers:
+            if any(o.recipient == person.id for o in obs.my_offers):
+                return person
+        eligible = [p for p in makers if self.skip_until_day.get(p.id, 0) <= obs.day]
+        local = [p for p in eligible if obs.location and p.location == obs.location]
+        group = local or eligible
+        return group[obs.day % len(group)] if group else None
+
     def _seek_trade(self, obs: Observation) -> Decision | None:
         """If I need something my job can't make, offer my own goods to someone who makes it."""
         want = self._want(obs)
         if want is None:
             return None
         item, gives, requests = want
-        partner = next((p for p in obs.citizens if obs.jobs[p.occupation].product == item), None)
+        partner = self._choose_partner(obs, item)
         if partner is None:
             return None
         pending = [o for o in obs.my_offers if o.recipient == partner.id]
         if not pending and self.skip_until_day.get(partner.id, 0) > obs.day:
             return None
         if not pending:
+            if len(obs.my_offers) >= obs.rules.max_open_offers:
+                return None
             if self.proposed_on_day.get(partner.id) == obs.day:
                 return None  # one offer per partner per day
             self.proposed_on_day[partner.id] = obs.day
             return Decision(
-                action=ProposeTrade(recipient_id=partner.id, gives=gives, requests=requests),
+                action=ProposeTrade(
+                    recipient_id=partner.id,
+                    gives=gives,
+                    requests=requests,
+                    message="Can we meet to exchange these goods?"
+                    if obs.rules.council
+                    and obs.me.messages_sent_today < obs.rules.max_messages_per_day
+                    and obs.rules.max_message_length >= 40
+                    else "",
+                ),
                 summary=f"I need {requests.describe()}; offering {gives.describe()}.",
             )
         if partner.distance <= obs.rules.trade_distance:
@@ -181,6 +365,11 @@ class RoutinePolicy:
         """The item I'm short of, what I'd give, and what I'd ask for."""
         me = obs.me
         job = obs.jobs[me.occupation]
+        if job.service == "merchant":
+            if me.count("food") >= 5:
+                return "tools", Items(food=2), Items(tools=1)
+            if me.count("wood"):
+                return "food", Items(wood=1), Items(food=2)
         if job.product != "food" and me.count("food") <= 1:
             if job.product == "wood" and me.count("wood") >= 3:
                 return "food", Items(wood=3), Items(food=3)
@@ -205,7 +394,7 @@ class RoutinePolicy:
             "tools": 0,
         }
         for item, n in requests.nonzero().items():
-            if n >= 2 and me.count(item) - n < reserve[item]:
+            if n >= 2 and me.count(item) - n < reserve.get(item, 0):
                 return item, max(1, n // 2)
         return None
 

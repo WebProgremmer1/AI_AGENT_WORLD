@@ -36,6 +36,9 @@ def engine_state(engine: "VillageEngine") -> dict:
     return {
         "version": SAVE_VERSION,
         "saved_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "model": engine.model,
+        "decisions": list(engine.decisions),
+        "branch": engine.branch,
         "policy_mode": engine.policy_mode,
         "village": engine.village.model_dump(mode="json"),
         "events": [e.model_dump(mode="json") for e in engine.events],
@@ -64,6 +67,9 @@ def restore_engine(engine: "VillageEngine", data: dict) -> None:
         if c.activity.type == "thinking":  # its model call wasn't saved
             c.activity.type = "idle"
     engine.discard_pending()
+    engine.decisions = list(data.get("decisions", []))
+    engine.last_observation.clear()
+    engine.branch = data.get("branch")
     engine.village = village
     engine._walls = village.walls()
     engine.events = [Event.model_validate(e) for e in data["events"]]

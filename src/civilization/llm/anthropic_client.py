@@ -45,7 +45,11 @@ class AnthropicClient:
         self.effort = effort
         self.use_fallbacks = use_fallbacks
         # Credentials come from the environment (ANTHROPIC_API_KEY or `ant auth login`).
-        self._sdk = sdk_client if sdk_client is not None else anthropic.Anthropic()
+        self._sdk = (
+            sdk_client
+            if sdk_client is not None
+            else anthropic.Anthropic(timeout=45.0, max_retries=1)
+        )
 
     def complete(
         self,
@@ -84,17 +88,17 @@ class AnthropicClient:
             else:
                 response = self._sdk.messages.create(**request)
         except anthropic.AuthenticationError as error:
-            raise LLMError(f"authentication failed: {error}", fatal=True) from error
+            raise LLMError("authentication failed", fatal=True) from error
         except anthropic.PermissionDeniedError as error:
-            raise LLMError(f"permission denied: {error}", fatal=True) from error
+            raise LLMError("permission denied", fatal=True) from error
         except anthropic.NotFoundError as error:
-            raise LLMError(f"model or endpoint not found: {error}", fatal=True) from error
+            raise LLMError("model or endpoint not found", fatal=True) from error
         except anthropic.RateLimitError as error:
-            raise LLMError(f"rate limited after retries: {error}") from error
+            raise LLMError("rate limited after retries") from error
         except anthropic.APIStatusError as error:
-            raise LLMError(f"API error {error.status_code}: {error}") from error
+            raise LLMError(f"API error {error.status_code}") from error
         except anthropic.APIConnectionError as error:
-            raise LLMError(f"network error: {error}") from error
+            raise LLMError("network error") from error
         return from_anthropic_response(response)
 
 

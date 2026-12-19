@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from civilization.village.branches import Comparison, compare
 from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
 from civilization.village.model import Village
@@ -99,6 +100,17 @@ def create_village_app(
     @app.get("/api/saves")
     def saves_() -> dict:
         return {"saves": list_saves(saves)}
+
+    @app.post("/api/compare")
+    def compare_saves(request: Comparison) -> dict:
+        try:
+            return compare(saves, request)
+        except FileNotFoundError as err:
+            raise HTTPException(404, str(err)) from err
+        except FileExistsError as err:
+            raise HTTPException(409, "choose a new prefix to keep existing saves") from err
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
 
     @app.post("/api/load")
     def load(request: SaveRequest) -> dict:
