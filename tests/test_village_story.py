@@ -12,7 +12,7 @@ from civilization.village.branches import Comparison, compare, replay
 from civilization.village.engine import default_engine
 from civilization.village.model import load_village
 from civilization.village.saves import read_save, write_save
-from civilization.village.world_events import EventRequest
+from civilization.village.world_events import RULES_VERSION, EventRequest
 
 DAYS = 12
 STORES = {"emma_table": 3, "sophie_hearth": 16}
@@ -92,7 +92,7 @@ def test_v4_comparison_with_theft_replays(tmp_path):
     request = dict(source="story", prefix="s", days=10, event=dict(type="harvest"))
     compare(tmp_path, Comparison.model_validate(request))
     base = read_save(tmp_path, "s-base")  # the story continues; the harvest averts it
-    assert base["branch"]["rules_version"] == 4
+    assert base["branch"]["rules_version"] == RULES_VERSION
     assert any(ev["type"] == "food_stolen" for ev in base["events"])
     assert any(a["kind"] == "theft" for a in base["answers"])
     for name in ("s-base", "s-event"):

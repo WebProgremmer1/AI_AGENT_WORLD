@@ -58,7 +58,8 @@ button.primary:hover:not(:disabled) { background: #1b3028; }
 .sift-label { font-size: 13px; color: var(--ink-soft); margin-right: 4px; }
 .presets button { border-radius: 999px; padding: 5px 14px; background: #fff; border-color: var(--line); }
 .presets button:hover { border-color: var(--ink); }
-#delay { padding: 5px 8px; }
+.presets button.primary { background: var(--ink); border-color: var(--ink); }
+#delay { padding: 5px 8px; width: auto; } /* style.css sized it for a tick number */
 
 /* ---------- clan board ---------- */
 .drama {

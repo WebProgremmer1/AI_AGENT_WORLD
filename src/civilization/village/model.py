@@ -18,6 +18,8 @@ from pydantic import (
 from civilization.village.conflict import ClanPolitics
 from civilization.village.dilemmas import Dilemma
 from civilization.village.first_contact import PASS, FirstContact
+from civilization.village.frontier import Frontier
+from civilization.village.hazards import WeatherHazards
 from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
@@ -200,6 +202,7 @@ class Building(Rect):
     name: str
     kind: Literal["farm", "forest", "workshop", "market", "home", "quarry", "trail"]
     door: Tile
+    planned: bool = Field(False, exclude_if=lambda planned: not planned)
     solid: bool = True  # the footprint blocks walking, except the door tile
 
 
@@ -291,6 +294,8 @@ class Citizen(BaseModel):
     y: int = 0
     inventory: dict[str, int] = {}
     needs: Needs = Needs()
+    weather_injury_until: int = Field(0, ge=0, exclude_if=lambda tick: tick == 0)
+    wealthy_merchant: bool = Field(False, exclude_if=lambda rich: not rich)
     equipped_tool_uses: int = 0
     activity: Activity = Activity()
     last_summary: str = ""
@@ -354,6 +359,8 @@ class Village(BaseModel):
     politics: ClanPolitics = Field(
         default_factory=ClanPolitics, exclude_if=lambda politics: politics.dispute is None
     )
+    hazards: WeatherHazards | None = Field(None, exclude_if=lambda value: value is None)
+    frontier: Frontier | None = Field(None, exclude_if=lambda value: value is None)
     first_contact: FirstContact | None = Field(None, exclude_if=lambda value: value is None)
     woodlot_stock: int = 30
     messages: list[Message] = []
@@ -521,6 +528,12 @@ class Village(BaseModel):
             "winter": self.winter,
         }
 
+    def workshop_damaged(self, site: str) -> bool:
+        return any(
+            e.type == "storm" and e.status == "active" and site not in e.repaired_sites
+            for e in self.environment
+        )
+
     def forest_stock(self, site: str) -> int:
         world = self.first_contact
         if world:
@@ -588,6 +601,10 @@ def load_village(source: str | Path | None = None) -> Village:
     None or "default" loads the bundled default village; a bare name matching a bundled
     village loads that one; anything else is read as a file path.
     """
+    if source in {"frontier", "first_contact_frontier"}:
+        from civilization.village.frontier import found
+
+        return found(load_village("first_contact" if source == "first_contact_frontier" else None))
     if source == "first_contact":
         from civilization.village.first_contact import build
 

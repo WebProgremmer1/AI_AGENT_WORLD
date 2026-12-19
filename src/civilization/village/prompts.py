@@ -10,6 +10,7 @@ from civilization.village.groups import HELP_REQUESTS_PER_DAY, REFUSED_DAYS
 from civilization.village.memory import ReflectionContext
 from civilization.village.model import Items, Job, Rules
 from civilization.village.observation import Observation
+from civilization.village.world_events import society_rules
 
 
 def job_line(job: Job, place_name: str, rules: Rules) -> str:
@@ -126,6 +127,13 @@ def turn_prompt(obs: Observation) -> str:
     if r.forest_limit:
         lines.append(f"Your forest allowance today: {r.forest_limit - me.harvested_today} left.")
     lines.append("Local checks: " + ", ".join(f"{k} — {v}" for k, v in obs.available.items()))
+    if obs.building_forest:
+        lines.append(f"Gather construction wood at {obs.building_forest} before building.")
+    if obs.construction:
+        lines.append(
+            f"Surveyed projects and wood costs: {obs.construction}. "
+            "Use build at the site. A farm must be built before planting and harvesting."
+        )
     if obs.first_contact:
         lines.append(f"Your knowledge of the settlements: {obs.first_contact}")
     if obs.clan_knowledge:
@@ -148,7 +156,7 @@ def turn_prompt(obs: Observation) -> str:
             lines.append("Sharing surplus food at the market has become a local custom.")
         if public["ballot"] and not obs.voted:
             lines.append("Vote today on a 1–5 wood allowance. A majority turnout sets the median.")
-    if obs.rules_version >= 4:
+    if society_rules(obs.rules_version):
         lines += _groups_and_help(obs)
     if obs.active_events:
         lines.append("Conditions: " + " ".join(e.public_description for e in obs.active_events))

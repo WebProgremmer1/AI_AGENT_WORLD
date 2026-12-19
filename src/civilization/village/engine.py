@@ -25,13 +25,16 @@ from civilization.village import (
     conflict,
     contracts,
     first_contact,
+    frontier,
     groups,
+    hazards,
     justice,
     sides,
 )
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
+    Build,
     CancelTrade,
     ClanDiplomacy,
     ClanStatement,
@@ -39,6 +42,7 @@ from civilization.village.actions import (
     ContactResponse,
     CounterTrade,
     Decision,
+    GatherWood,
     GiveGift,
     MoveTo,
     ProposeTrade,
@@ -66,7 +70,9 @@ from civilization.village.world_events import (
     active,
     exact_multiplier,
     food_multiplier,
+    hard_weather,
     make_event,
+    society_rules,
     wood_capacity,
 )
 
@@ -155,10 +161,12 @@ class VillageEngine:
                 worker.harvested_today = 0
                 worker.drawn_today = 0
         self._update_environment()
+        frontier.clear_failed_crops(self)
         order = self.turn_order()
         for cid in order:
             self._advance(v.citizens[cid])
         first_contact.advance(self)
+        hazards.advance(self)
         if v.politics.dispute is not None:
             conflict.expire_control(self)
             conflict.share(self)
@@ -166,11 +174,12 @@ class VillageEngine:
         self._expire_offers()
         if v.tick % v.rules.ticks_per_day == 0:
             self._day_boundary(order)
-            if self.rules_version >= 4:
+            if society_rules(self.rules_version):
                 groups.expire_requests(self)
             conflict.daily(self)
             self._start_reflections(order)
         self._collect_reflections()
+        frontier.develop(self)
         for cid in order:
             if v.citizens[cid].activity.type in ("idle", "thinking"):
                 self._decide(v.citizens[cid])
@@ -227,7 +236,7 @@ class VillageEngine:
             raise ValueError(
                 f"pose() does not accept {sorted(unknown)}; allowed: {sorted(POSE_FIELDS)}"
             )
-        if self.rules_version < 4:
+        if not society_rules(self.rules_version):
             raise ValueError(f"dilemmas need rules version 4 (running {self.rules_version})")
         if d_kind not in self._resolve:
             raise ValueError(f"no handler is registered for {d_kind!r} dilemmas")
@@ -279,6 +288,12 @@ class VillageEngine:
         civic = v.community()
         if local:
             civic = civic | {"pantry": local.pantry, "forest_stock": local.wood}
+        if hard_weather(self.rules_version):
+            civic["storm"] = any(
+                b.kind == "workshop" and not b.planned and v.workshop_damaged(b.id)
+                for b in v.buildings.values()
+                if not world or world.territory(b.door[0]) == world.residents[cid]
+            )
 
         others = []
         for o in sorted(v.citizens.values(), key=lambda c: c.id):
@@ -334,26 +349,30 @@ class VillageEngine:
                 if len(mine) == 8:
                     break
         mine.reverse()
-        group = v.group_of(cid) if self.rules_version >= 4 else None
+        group = v.group_of(cid) if society_rules(self.rules_version) else None
         return Observation(
             rules_version=self.rules_version,
             my_group=GroupView.model_validate(group.model_dump(include=_GROUP_VIEW))
             if group
             else None,
             stores={g.id: g.store_door for g in v.groups.values()}
-            if self.rules_version >= 4
+            if society_rules(self.rules_version)
             else {},
-            refused_me=sorted(groups.recent_refusers(self, cid)) if self.rules_version >= 4 else [],
+            refused_me=sorted(groups.recent_refusers(self, cid))
+            if society_rules(self.rules_version)
+            else [],
             my_help_requests=[
                 r.model_copy()
                 for r in v.help_requests
-                if self.rules_version >= 4
+                if society_rules(self.rules_version)
                 and r.asker == cid
                 and (not r.answered or r.tick // v.rules.ticks_per_day == v.day)
             ],
             community=civic,
             local_places=local_places if world else {},
             first_contact=first_contact.knowledge(self, cid),
+            construction=frontier.projects(v, cid),
+            building_forest=frontier.forest_for(v, cid),
             clan_knowledge=conflict.citizen_view(self, cid) if v.politics.dispute else None,
             clan_statements=conflict.statement_options(self, cid),
             clan_diplomacy=conflict.diplomacy_options(self, cid),
@@ -362,7 +381,14 @@ class VillageEngine:
                 "work": self.validate(me, Work()) or "ready",
                 "rest": self.validate(me, Rest()) or "ready",
                 "consume": self.validate(me, Consume()) or "ready",
-            },
+            }
+            | (
+                {
+                    "gather_wood": self.validate(me, GatherWood()) or "ready",
+                }
+                if v.frontier
+                else {}
+            ),
             tick=v.tick,
             day=v.day,
             ticks_per_day=v.rules.ticks_per_day,
@@ -460,8 +486,16 @@ class VillageEngine:
             "population": len(v.citizens),
             "clan_politics": conflict.observer_view(self),
             "first_contact": first_contact.overview(self),
+            "frontier": v.frontier.model_dump() if v.frontier else None,
+            "hazards": v.hazards.model_dump() if v.hazards else None,
+            "crop_weather_blocked": food_multiplier(v.environment) == 0,
             "active_events": [e.model_dump() for e in active(v.environment)],
             "woodlot_stock": v.woodlot_stock,
+            "damaged_workshops": [
+                b.id
+                for b in v.buildings.values()
+                if b.kind == "workshop" and v.workshop_damaged(b.id)
+            ],
             "open_offers": len(v.open_offers()),
             "buildings": [b.model_dump() for b in v.buildings.values()],
             "obstacles": [o.model_dump() for o in v.obstacles],
@@ -474,6 +508,8 @@ class VillageEngine:
                     "x": c.x,
                     "y": c.y,
                     "activity": c.activity.type,
+                    "wealthy_merchant": c.wealthy_merchant,
+                    "weather_injured": c.weather_injury_until > v.tick,
                     "destination": c.activity.destination,
                 }
                 for c in sorted(v.citizens.values(), key=lambda c: c.id)
@@ -570,6 +606,10 @@ class VillageEngine:
                     env_id=event.id,
                 )
             elif event.status == "scheduled" and v.tick >= event.start_tick:
+                if event.type == "wealthy_trader" and hard_weather(self.rules_version):
+                    if not any(b.kind == "market" and not b.planned for b in v.buildings.values()):
+                        continue
+                    event.end_tick = max(event.end_tick, v.tick)
                 event.status = "active"
                 if event.type in PERMANENT:
                     community.introduce(self, event)
@@ -577,7 +617,7 @@ class VillageEngine:
                     event.end_tick = v.tick
                 if event.type == "storm":
                     conflict.storm_damage(self)
-                if event.type == "wood_shortage":
+                if event.type in {"wood_shortage", "hurricane"}:
                     fraction = event.parameters["woodlot_fraction"]
                     if v.first_contact:
                         for stock in v.first_contact.settlements.values():
@@ -638,7 +678,7 @@ class VillageEngine:
             act.remaining_ticks -= 1
             if act.remaining_ticks <= 0:
                 self._become_idle(c)
-        if self.rules_version >= 4:
+        if society_rules(self.rules_version):
             groups.discover_losses(self, c)
             if c.activity.type == "idle":
                 groups.maybe_pose_theft(self, c)
@@ -654,7 +694,7 @@ class VillageEngine:
                 target=m.sender,
                 message_id=m.id,
             )
-        if self.rules_version >= 4:
+        if society_rules(self.rules_version):
             justice.after_delivery(self, delivered)
 
     def _expire_offers(self) -> None:
@@ -786,7 +826,7 @@ class VillageEngine:
     def _answer_dilemma(self, c: Citizen) -> bool:
         """Answer (or keep waiting on) the citizen's oldest open dilemma instead of
         deciding. False if there is none."""
-        if self.rules_version < 4:
+        if not society_rules(self.rules_version):
             return False
         pending = self._pending_answers.get(c.id)
         if pending is not None:
@@ -1009,6 +1049,10 @@ class VillageEngine:
     def validate(self, c: Citizen, action: AnyAction) -> str | None:
         """Why this action isn't allowed right now, or None if it is."""
         v, r = self.village, self.village.rules
+        if isinstance(action, GatherWood):
+            return frontier.check_gather(v, c)
+        if isinstance(action, Build):
+            return frontier.check_build(v, c, action.site)
         if isinstance(action, ContactResponse):
             return first_contact.validate_response(self, c.id, action)
         if isinstance(action, ClanDiplomacy):
@@ -1024,7 +1068,7 @@ class VillageEngine:
         if isinstance(action, community.CivicAction):
             return community.validate(v, c, action)
         if isinstance(action, groups.GroupAction):
-            if self.rules_version < 4:
+            if not society_rules(self.rules_version):
                 return "not available under these rules"
             return groups.validate(self, c, action)
         if isinstance(action, TradeAction) and action.message:
@@ -1036,7 +1080,7 @@ class VillageEngine:
             job = v.jobs.get(action.occupation)
             if not r.training_ticks or not job or action.occupation == c.occupation:
                 return "choose a different available occupation in a village with training"
-            if v.storm and v.buildings[job.workplace].kind == "workshop":
+            if v.buildings[job.workplace].kind == "workshop" and v.workshop_damaged(job.workplace):
                 return "workshop closed for repairs"
             if c.tile != v.buildings[job.workplace].door:
                 return f"train at the {job.workplace}"
@@ -1174,7 +1218,11 @@ class VillageEngine:
     def _apply(self, c: Citizen, action: AnyAction, why: str) -> None:
         v, r = self.village, self.village.rules
         act = c.activity
-        if isinstance(action, ContactResponse):
+        if isinstance(action, GatherWood):
+            frontier.gather(self, c)
+        elif isinstance(action, Build):
+            frontier.build(self, c, action.site)
+        elif isinstance(action, ContactResponse):
             first_contact.respond(self, c.id, action)
         elif isinstance(action, ClanDiplomacy):
             conflict.apply_diplomacy(self, c.id, action.choice)
@@ -1390,6 +1438,8 @@ class VillageEngine:
                 tools=-1,
             )
             return
+        if frontier.plant_or_harvest(self, c, job.workplace):
+            return
         using_tool = c.activity.use_tool and c.equipped_tool_uses > 0 and job.tool_helps
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
@@ -1427,6 +1477,12 @@ class VillageEngine:
     def _missing_inputs(self, c: Citizen) -> str | None:
         job = self.village.job_of(c.id)
         v = self.village
+        if c.weather_injury_until > v.tick:
+            return "recovering from a weather injury"
+        if v.buildings[job.workplace].planned:
+            return "the workplace has not been built"
+        if pending := frontier.field_ready(v, job.workplace):
+            return pending
         dispute = v.politics.dispute
         if dispute:
             if dispute.injury_until.get(c.id, 0) > v.tick:
@@ -1437,7 +1493,7 @@ class VillageEngine:
                 and v.politics.membership.get(c.id) != dispute.controller
             ):
                 return "another clan controls the workplace"
-        if v.storm and v.buildings[job.workplace].kind == "workshop":
+        if v.buildings[job.workplace].kind == "workshop" and v.workshop_damaged(job.workplace):
             return "the workshop is storm-damaged"
         if job.service == "merchant":
             return "merchants trade goods instead of producing them"
@@ -1537,9 +1593,9 @@ class VillageEngine:
         first_contact.remember_event(self, event)
         self.relationships.apply_event(event, self.village, self.memory)
         self.memory.record_event(event, self.village)
-        if event.type == "ruling_announced" and self.rules_version >= 4:
+        if event.type == "ruling_announced" and society_rules(self.rules_version):
             sides.after_ruling(self, event)
-        if event.type == "help_requested" and self.rules_version >= 4:
+        if event.type == "help_requested" and society_rules(self.rules_version):
             sides.after_help_request(self, event)
 
 

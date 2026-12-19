@@ -184,6 +184,13 @@ def parse_decision(call: ToolCall) -> Decision:
     )
 
 
+GATHER_WOOD_TOOL = _tool("gather_wood", "Gather a small load of building wood at your forest.")
+
+BUILD_TOOL = _tool(
+    "build", "Build a surveyed site once you are standing there.", site=_string("Surveyed site ID.")
+)
+
+
 CONTACT_RESPONSE_TOOL = _tool(
     "contact_response",
     "Respond to a nearby visitor, or tell nearby neighbours about a visitor you encountered.",

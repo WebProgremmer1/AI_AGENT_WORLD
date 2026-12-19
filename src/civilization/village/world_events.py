@@ -16,6 +16,7 @@ EventType = Literal[
     "wood_shortage",
     "winter",
     "storm",
+    "hurricane",
     "discovery",
     "new_citizen",
     "wealthy_trader",
@@ -50,12 +51,35 @@ PRESETS["storm", "mild"] = {"food_yield_multiplier": 0.3, "field_energy_multipli
 #   1: food output rounded down (the published Milestone 4 rules)
 #   2: under changed weather, the rounded-off fraction carried in thousandths
 #   3: the fraction carried exactly; storms cut food yields and make field work harder
-#   4: groups, help, theft, rulings, changing sides
-RULES_VERSION = 4
+#   4: groups, help, theft, rulings, changing sides (the m4-all line)
+#   5: persistent rain, crop failures in drought/frost, hurricane damage, lightning
+#      injuries and fires, and visible merchant arrivals (the clan-conflict line,
+#      which had no groups or theft; its own version 4 was an early form of this)
+#   6: both: the version 4 society rules and the version 5 weather
+RULES_VERSION = 6
+CURRENT_PRESETS = {
+    **PRESETS,
+    ("drought", "mild"): {"food_yield_multiplier": 0.0},
+    ("drought", "severe"): {"food_yield_multiplier": 0.0},
+    ("winter", "mild"): {"food_yield_multiplier": 0.0},
+    ("hurricane", "mild"): {"food_yield_multiplier": 0.0, "woodlot_fraction": 0.0},
+}
 LEGACY_PRESETS = {("storm", "mild"): {}}  # versions 1 and 2
 
 
+def society_rules(version: int) -> bool:
+    """Groups, help, theft, rulings and changing sides (versions 4 and 6+)."""
+    return version == 4 or version >= 6
+
+
+def hard_weather(version: int) -> bool:
+    """Crop failures, hurricanes, lightning and merchant arrivals (versions 5+)."""
+    return version >= 5
+
+
 def presets_for(version: int) -> dict[tuple[str, str], dict[str, float]]:
+    if hard_weather(version):
+        return CURRENT_PRESETS
     return PRESETS if version >= 3 else PRESETS | LEGACY_PRESETS
 
 
@@ -76,6 +100,7 @@ class EnvironmentEvent(BaseModel):
     parameters: dict[str, float]
     public_description: str
     status: Literal["scheduled", "active", "ended"] = "scheduled"
+    repaired_sites: list[str] = Field(default_factory=list, exclude_if=lambda sites: not sites)
 
 
 def make_event(
@@ -106,7 +131,11 @@ def make_event(
 def _describe(kind: str, params: dict[str, float], days: str) -> str:
     if kind in PERMANENT:
         return PERMANENT[kind]
+    if kind == "hurricane":
+        return f"A hurricane flattened the forest. Fields and forests yield nothing for {days}."
     if kind == "winter":
+        if not params["food_yield_multiplier"]:
+            return f"Winter for {days}. Fields produce no food, and meals and work cost more."
         return f"Winter for {days}. Food yields fall 25%, meals and work cost more."
     if kind == "storm":
         closed = f"The workshop is closed for {days} unless repaired sooner."

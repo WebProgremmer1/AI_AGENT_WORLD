@@ -42,7 +42,7 @@ def test_new_recordings_note_their_rules_and_replay(tmp_path):
 
     storm_comparison(tmp_path)
     data = read_save(tmp_path, "storm-event")
-    assert data["branch"]["rules_version"] == RULES_VERSION == 4
+    assert data["branch"]["rules_version"] == RULES_VERSION == 6
     assert data["village"]["environment"][0]["parameters"]["food_yield_multiplier"] == 0.3
     assert replay(tmp_path, "storm-event")["tick"] == 110
 
@@ -57,3 +57,12 @@ def test_an_unknown_rules_version_is_refused(tmp_path):
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="rules version 99"):
         replay(tmp_path, "storm-event")
+
+
+def test_versions_4_and_5_keep_the_rules_of_their_own_branch():
+    """m4-all recorded version 4 (society, no new weather); clan-conflict recorded
+    version 5 (new weather, no society). Version 6 runs both."""
+    from civilization.village.world_events import hard_weather, society_rules
+
+    assert [society_rules(v) for v in (3, 4, 5, 6)] == [False, True, False, True]
+    assert [hard_weather(v) for v in (3, 4, 5, 6)] == [False, False, True, True]

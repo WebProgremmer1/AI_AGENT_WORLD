@@ -35,6 +35,7 @@ def farming_engine(**work):
 
 def test_drought_halves_farm_output_then_restores():
     e = farming_engine()
+    e.rules_version = 3
     e.schedule_event(EventRequest(type="drought", duration_days=1))
     e.run(4)  # the drought starts at tick 1; the first work completes at tick 4
     assert events_of(e, "environment_started")
@@ -63,6 +64,7 @@ def test_severe_drought_carries_the_remainder():
     # 3 x 0.3 = 0.9 food per work: the fractions add up instead of being lost,
     # so the advertised -70% holds on average instead of becoming -100%.
     e = farming_engine()
+    e.rules_version = 3
     e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=5))
     e.run(4 * 10)  # ten works of three ticks each, the first ending at tick 4
     made = works_of(e, "emma")
@@ -73,6 +75,7 @@ def test_severe_drought_carries_the_remainder():
 def test_hungry_worker_in_a_drought_carries_the_remainder():
     # 3 x 0.5 (drought) x 0.5 (hungry) = 0.75 per work
     e = farming_engine()
+    e.rules_version = 3
     e.village.citizens["emma"].inventory["food"] = 0
     e.village.citizens["emma"].needs.hunger = 100
     e.schedule_event(EventRequest(type="drought", duration_days=3))
@@ -84,6 +87,7 @@ def test_remainder_is_saved_and_unused_in_normal_conditions():
     from civilization.village.saves import engine_state, restore_engine
 
     e = farming_engine()
+    e.rules_version = 3
     e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=1))
     e.run(4)
     assert e.village.citizens["emma"].food_remainder == Fraction(9, 10)
@@ -101,6 +105,7 @@ def test_stacked_weather_keeps_the_exact_remainder():
     # Review item 6: five stacked severe droughts give 3 x 0.3^5 = 0.00729 food per work.
     # Rounding each work to thousandths made 2,000 works yield 14 food instead of 14.58.
     e = farming_engine()
+    e.rules_version = 3
     for _ in range(5):
         e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=10))
     e.step()  # the droughts start
@@ -120,6 +125,7 @@ def test_version_2_rules_round_the_remainder_to_thousandths():
 
 def test_a_version_2_remainder_carries_into_exact_rules():
     e = farming_engine()
+    e.rules_version = 3
     emma = e.village.citizens["emma"]
     emma.food_carry = 500
     e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=1))
@@ -141,6 +147,7 @@ def test_food_remainder_must_be_a_fraction_of_one_unit():
 def test_storm_floods_the_fields():
     # The user's rule: a storm cuts every food job to 30% and field work costs 70% more.
     e = farming_engine()
+    e.rules_version = 4  # isolate the flood multiplier from lightning injuries
     e.village.rules.work_energy_cost = 10
     emma = e.village.citizens["emma"]
     e.schedule_event(EventRequest(type="storm", duration_days=1))
@@ -178,6 +185,7 @@ def test_normal_work_never_builds_a_remainder():
 
 def test_two_droughts_stack_and_end_separately():
     e = farming_engine()
+    e.rules_version = 3
     tpd = e.village.rules.ticks_per_day
     first = e.schedule_event(EventRequest(type="drought", duration_days=1))
     second = e.schedule_event(EventRequest(type="drought", duration_days=1, start_tick=2))
@@ -340,7 +348,10 @@ def test_mock_village_survives_a_mild_drought():
     during = [ev for ev in events_of(engine, "trade_accepted") if ev.tick >= tpd]
     assert during, "trade continues during and after the drought"
     assert all(c.needs.hunger < 100 for c in engine.village.citizens.values())
-    assert any(ev.data.get("food") == 1 for ev in events_of(engine, "work_completed"))
+    assert any(
+        ev.data.get("food") == 0 and tpd <= ev.tick < 3 * tpd
+        for ev in events_of(engine, "work_completed")
+    )
 
 
 # --- metrics --------------------------------------------------------------------

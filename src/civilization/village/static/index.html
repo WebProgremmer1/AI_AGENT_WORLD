@@ -183,7 +183,8 @@
               <option value="drought">Drought</option>
               <option value="harvest">Abundant harvest (+50%)</option>
               <option value="winter">Winter</option>
-              <option value="storm">Storm damage</option>
+              <option value="storm">Rainstorm (floods the fields)</option>
+              <option value="hurricane">Hurricane (flattens the forest)</option>
               <option value="wood_shortage">Wood shortage (forest halved)</option>
               <option value="discovery">Open a stone quarry</option>
               <option value="technology">Discover improved tools</option>
@@ -194,8 +195,8 @@
           </label>
           <label id="exp-severity-label">How bad
             <select id="exp-severity">
-              <option value="mild">Mild: farm yields −50%</option>
-              <option value="severe">Severe: farm yields −70%</option>
+              <option value="mild">Mild: no harvest</option>
+              <option value="severe">Severe: no harvest</option>
             </select>
           </label>
           <label id="exp-days-label">Lasts (days) <input id="exp-days" type="number" min="1" max="10" value="2" required></label>
@@ -213,6 +214,17 @@
         <h3>Happening now</h3>
         <ul id="active-events" class="active-events" aria-live="polite"></ul>
         <p id="no-events" class="hint">Nothing unusual. The weather is calm.</p>
+
+        <section id="frontier-panel" aria-labelledby="frontier-title">
+          <h3 id="frontier-title">Grow the village</h3>
+          <p class="hint">Mark out land for a new building. Villagers gather the wood and build it themselves.</p>
+          <p id="frontier-status" role="status"></p>
+          <form id="expansion-form" class="exp-row">
+            <label>Village <select id="expansion-settlement"><option>Riverside</option><option>Hill</option></select></label>
+            <label>New building <select id="expansion-kind"><option value="farm">Farm</option><option value="home">Home</option><option value="market">Market</option><option value="workshop">Workshop</option></select></label>
+            <button type="submit">Mark out the site</button>
+          </form>
+        </section>
       </section>
 
       <!-- Saves: keep and compare -->

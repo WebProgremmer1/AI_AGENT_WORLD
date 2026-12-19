@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from civilization.village.actions import Contribute, Quarry, Repair, Vote
 from civilization.village.model import Building, Citizen, Job, Traits, Village
 from civilization.village.pathfinding import find_path
-from civilization.village.world_events import EnvironmentEvent
+from civilization.village.world_events import EnvironmentEvent, hard_weather
 
 if TYPE_CHECKING:
     from civilization.village.engine import VillageEngine
@@ -20,13 +20,13 @@ def validate(v: Village, c: Citizen, a: CivicAction) -> str | None:
         return None
     here = v.building_at(c.tile)
     if isinstance(a, Contribute):
-        if not here or here.kind != "market" or c.count("food") < a.food:
+        if not here or here.kind != "market" or here.planned or c.count("food") < a.food:
             return "bring enough food to the market"
     elif isinstance(a, Quarry):
         if not here or here.kind != "quarry" or c.needs.energy < 10:
             return "gather at the quarry with at least 10 energy"
     else:
-        if not here or here.kind != "workshop" or not v.storm:
+        if not here or here.kind != "workshop" or not v.workshop_damaged(here.id):
             return "repairs require a damaged workshop at your location"
         if not c.count("stone") and c.count("wood") < 2:
             return "repairs require one stone or two wood"
@@ -77,8 +77,13 @@ def apply(engine: "VillageEngine", c: Citizen, a: CivicAction, why: str) -> None
         c.inventory[item] -= qty
         for e in v.environment:
             if e.type == "storm" and e.status == "active":
-                e.status = "ended"
-                e.end_tick = v.tick
+                if not hard_weather(engine.rules_version):
+                    e.status = "ended"
+                    e.end_tick = v.tick
+                else:
+                    site = v.building_at(c.tile)
+                    assert site is not None
+                    e.repaired_sites.append(site.id)
         engine._log(
             "workshop_repaired",
             c.id,
@@ -164,19 +169,39 @@ def introduce(engine: "VillageEngine", e: EnvironmentEvent) -> None:
         )
         return
     homes = [b for b in v.buildings.values() if b.kind == "home"]
-    home = min(homes, key=lambda b: sum(c.home == b.id for c in v.citizens.values()))
     world = v.first_contact
+    rich = e.type == "wealthy_trader"
+    arrival_market = None
+    if rich and hard_weather(engine.rules_version):
+        arrival_market = next(
+            b for b in v.buildings.values() if b.kind == "market" and not b.planned
+        )
+        if world:
+            region = world.territory(arrival_market.x)
+            homes = [b for b in homes if world.territory(b.x) == region]
+    home = min(
+        homes,
+        key=lambda b: (
+            (b.planned, sum(c.home == b.id for c in v.citizens.values()))
+            if hard_weather(engine.rules_version)
+            else sum(c.home == b.id for c in v.citizens.values())
+        ),
+    )
+    arrival = arrival_market or home
     region = world.territory(home.door[0]) if world else None
     workplaces = {
         site.id
         for site in v.buildings.values()
         if not world or world.territory(site.door[0]) == region
     }
-    rich = e.type == "wealthy_trader"
     risky = e.type == "risky_trader"
     if rich or risky:
-        market = next(
-            b.id for b in v.buildings.values() if b.kind == "market" and b.id in workplaces
+        market = (
+            arrival_market.id
+            if arrival_market
+            else next(
+                b.id for b in v.buildings.values() if b.kind == "market" and b.id in workplaces
+            )
         )
         role = "merchant" if market == "market" else f"{market}_merchant"
         v.jobs.setdefault(role, Job(workplace=market, service="merchant"))
@@ -193,9 +218,10 @@ def introduce(engine: "VillageEngine", e: EnvironmentEvent) -> None:
         name=name,
         occupation=role,
         home=home.id,
-        x=home.door[0],
-        y=home.door[1],
-        color=f"#{(number * 345871) % 0xFFFFFF:06x}",
+        x=arrival.door[0],
+        y=arrival.door[1],
+        wealthy_merchant=arrival_market is not None,
+        color="#edb62f" if arrival_market else f"#{(number * 345871) % 0xFFFFFF:06x}",
         personality="Speculative and unreliable" if risky else "Patient and enterprising",
         traits=Traits(
             generosity=0.45,
@@ -220,6 +246,9 @@ def introduce(engine: "VillageEngine", e: EnvironmentEvent) -> None:
         world.residents[c.id] = region
         if v.politics.dispute:
             v.politics.membership[c.id] = region
-    engine._log(
-        "arrived_in_village", c.id, f"{name} joined the village as a {role}.", **c.inventory
+    message = (
+        f"{name}, a wealthy merchant, arrived at {arrival_market.name} with goods."
+        if arrival_market
+        else f"{name} joined the village as a {role}."
     )
+    engine._log("arrived_in_village", c.id, message, **c.inventory)

@@ -15,7 +15,7 @@ from civilization.village.model import (
     TradeOffer,
 )
 from civilization.village.relationships import Relationship
-from civilization.village.world_events import EnvironmentEvent
+from civilization.village.world_events import RULES_VERSION, EnvironmentEvent
 
 
 class PlaceInfo(BaseModel):
@@ -72,6 +72,8 @@ class Observation(BaseModel):
     community: dict = {}
     local_places: dict[str, str] = {}
     first_contact: dict | None = None
+    construction: dict[str, int] = {}
+    building_forest: str | None = None
     voted: bool = False
     available: dict[str, str] = {}
     clan_knowledge: dict | None = None
@@ -81,7 +83,7 @@ class Observation(BaseModel):
     relationships: dict[str, Relationship] = {}  # my own view of others (last changes only)
     active_events: list[EnvironmentEvent] = []  # public conditions everyone knows about
     recall: Recall | None = None  # my retrieved memories and beliefs (set before deciding)
-    rules_version: int = 4  # which rule set this village runs under
+    rules_version: int = RULES_VERSION  # which rule set this village runs under
     my_group: GroupView | None = None  # my group, its store and ration (rules version 4)
     stores: dict[str, str] = {}  # group id -> building id of its food store (rules version 4)
     my_help_requests: list[HelpRequest] = []  # open, or made today (rules version 4)

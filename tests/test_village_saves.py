@@ -17,7 +17,7 @@ from civilization.village.saves import (
     restore_engine,
     write_save,
 )
-from civilization.village.world_events import EventRequest
+from civilization.village.world_events import RULES_VERSION, EventRequest
 
 TPD = 40
 
@@ -276,7 +276,7 @@ def test_a_malformed_save_does_not_break_the_listing(tmp_path):
     assert [s["name"] for s in list_saves(tmp_path)] == ["good"]
 
 
-def test_old_live_save_runs_under_v4(tmp_path):
+def test_old_live_save_runs_under_current_rules(tmp_path):
     """A save from before rules version 4 has no groups, dilemmas or help requests. It
     loads with no groups (no stores to draw from or steal from) and runs under the
     current rules: villagers may still ask each other for help."""
@@ -297,7 +297,7 @@ def test_old_live_save_runs_under_v4(tmp_path):
         contract.pop("store", None)
     fresh, _ = build_village("mock", "three_citizens")
     restore_engine(fresh, data)
-    assert fresh.rules_version == 4
+    assert fresh.rules_version == RULES_VERSION
     assert fresh.village.groups == {}
     assert all(c.group is None for c in fresh.village.citizens.values())
     for citizen in fresh.village.citizens.values():

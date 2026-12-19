@@ -19,6 +19,7 @@ from civilization.village.actions import (
     AcceptTrade,
     AnswerContract,
     AskForHelp,
+    Build,
     CancelTrade,
     Consume,
     ContactResponse,
@@ -28,6 +29,7 @@ from civilization.village.actions import (
     Deliver,
     Deposit,
     DrawRation,
+    GatherWood,
     GiveGift,
     MoveTo,
     ProposeContract,
@@ -47,6 +49,7 @@ from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.model import Items, TradeOffer
 from civilization.village.observation import Observation, PublicCitizen
 from civilization.village.reflection import mock_reflect
+from civilization.village.world_events import society_rules
 
 
 class Policy(Protocol):
@@ -136,6 +139,41 @@ class RoutinePolicy:
             ticks = math.ceil((100 - me.needs.energy) / rules.rest_energy_per_tick)
             return Decision(action=Rest(duration=ticks), summary="Resting until I'm fresh.")
         job = obs.jobs[me.occupation]
+        if obs.construction:
+            possible = [site for site, cost in obs.construction.items() if me.count("wood") >= cost]
+            priorities = (
+                [job.workplace, me.home]
+                if job.product == "food"
+                else [
+                    me.home,
+                    job.workplace,
+                ]
+            )
+            if not job.draws_from_forest or me.count("wood") >= 5:
+                priorities.extend(possible)
+            target = next((site for site in priorities if site in possible), None)
+            if target:
+                action = (
+                    Build(site=target) if obs.location == target else MoveTo(destination_id=target)
+                )
+                return Decision(action=action, summary="Working on a settlement building.")
+            forest = obs.building_forest
+            needs_wood = (
+                any(
+                    site in obs.construction and me.count("wood") < obs.construction[site]
+                    for site in priorities
+                )
+                or me.count("wood") < 2
+            )
+            if forest and needs_wood and not job.draws_from_forest:
+                if obs.location != forest:
+                    return Decision(
+                        action=MoveTo(destination_id=forest),
+                        summary="Going to gather building wood.",
+                    )
+                if obs.available.get("gather_wood") == "ready":
+                    return Decision(action=GatherWood(), summary="Gathering wood before building.")
+
         if (
             rules.training_ticks
             and not me.count("food")
@@ -196,6 +234,14 @@ class RoutinePolicy:
         if job.draws_from_forest and self.forest_empty_on_day == obs.day:
             return self._idle(obs, "The forest is empty; waiting for it to regrow.")
         work_site = job.workplace
+        unavailable = obs.available.get("work", "ready")
+        if unavailable in {
+            "the crop is still growing",
+            "the weather prevents growing crops",
+            "the workplace has not been built",
+            "recovering from a weather injury",
+        }:
+            return self._idle(obs, unavailable.capitalize() + ".")
         if obs.location != work_site:
             return Decision(action=MoveTo(destination_id=work_site), summary="Heading to work.")
         return Decision(action=Work(), summary="Working.")
@@ -207,7 +253,7 @@ class RoutinePolicy:
         someone who refused me lately."""
         me = obs.me
         if (
-            obs.rules_version < 4
+            not society_rules(obs.rules_version)
             or me.needs.hunger < obs.rules.hungry_at
             or me.count("food")
             or any(
@@ -240,7 +286,7 @@ class RoutinePolicy:
         other group store (until I have faced the choice there today)."""
         me = obs.me
         if (
-            obs.rules_version < 4
+            not society_rules(obs.rules_version)
             or me.needs.hunger < obs.rules.hungry_at
             or me.count("food")
             or obs.community.get("pantry", 0)
@@ -268,7 +314,7 @@ class RoutinePolicy:
         """Version 4: deposit spare food at my group's store; when hungry and empty-handed,
         draw from it."""
         group, me = obs.my_group, obs.me
-        if obs.rules_version < 4 or group is None:
+        if not society_rules(obs.rules_version) or group is None:
             return None
         at_store = obs.location == group.store_door
         spare = me.count("food") - (3 + round(5 * me.traits.generosity))
