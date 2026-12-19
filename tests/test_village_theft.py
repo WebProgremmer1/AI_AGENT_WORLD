@@ -168,7 +168,7 @@ def test_theft_moves_food_and_is_hidden():
     )
     with TestClient(create_village_app(lambda village=None: e)) as client:
         shown = client.get("/api/events", params={"since": 0}).json()["events"]
-    assert "food_stolen" not in {x["type"] for x in shown}
+    assert "food_stolen" in {x["type"] for x in shown}  # the player sees the truth
     assert any(x["type"] == "dilemma_answered" for x in shown)
 
 
