@@ -72,3 +72,14 @@ def test_event_feed_finds_its_place_by_id():
         newest = client.get("/api/events", params={"since": 0, "limit": 5}).json()
         assert [e["id"] for e in newest["events"]] == ids[-5:]
         assert newest["last_id"] == ids[-1]
+
+
+def test_snapshot_carries_its_event_watermark():
+    # Review item 4: events fetched after a snapshot may be newer than it. The watermark
+    # lets the page hold those until a snapshot that includes them arrives.
+    with TestClient(create_village_app(three_citizen_engine)) as client:
+        assert client.get("/api/snapshot").json()["last_event_id"] == 0
+        client.post("/api/step", params={"ticks": 5})
+        snap = client.get("/api/snapshot").json()
+        feed = client.get("/api/events", params={"since": 0}).json()
+        assert snap["last_event_id"] == feed["last_id"] > 0

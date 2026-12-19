@@ -268,6 +268,8 @@ class VillageEngine:
         return {
             "model_calls": self.model_calls(),
             "tick": v.tick,
+            # The newest event this view includes, so the page can match feed events to it.
+            "last_event_id": self.events[-1].id if self.events else 0,
             "day": v.day,
             "ticks_per_day": v.rules.ticks_per_day,
             "time_of_day": v.tick % v.rules.ticks_per_day,
