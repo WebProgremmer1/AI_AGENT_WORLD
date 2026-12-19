@@ -12,8 +12,8 @@ function createVillageEffects(T, scene) {
     if (!positions.length) return;
     if (!mats.has(color)) mats.set(color,new T.MeshStandardMaterial({color,flatShading:true}));
     const m = new T.InstancedMesh(shapes[shape],mats.get(color),positions.length);
-    positions.forEach(([x,y,z,w,h,d,angle=0],i)=>{
-      dummy.position.set(x,y,z); dummy.scale.set(w,h,d); dummy.rotation.set(0,angle,0);
+    positions.forEach(([x,y,z,w,h,d,angle=0,tilt=0],i)=>{
+      dummy.position.set(x,y,z); dummy.scale.set(w,h,d); dummy.rotation.set(tilt,angle,0);
       dummy.updateMatrix(); m.setMatrixAt(i,dummy.matrix);
     });
     m.instanceMatrix.needsUpdate=true; m.receiveShadow=true;
@@ -43,6 +43,12 @@ function createVillageEffects(T, scene) {
       [width*(.16+.64*random(i)),4+random(i+20),depth*.1+random(i+90),1.9,.68,1.2]));
     for(const b of s.buildings){
       const x=b.x+(b.w-1)/2,z=b.y+(b.h-1)/2;
+      if(b.kind==='forest'){
+        const logs=Math.min(9,Math.ceil((s.woodlot_stock||0)/4));
+        batch(b.id+' log pile','stalk',0x9d6942,Array.from({length:logs},(_,i)=>
+          [b.door[0]-.34+(i%3)*.17,.12+Math.floor(i/3)*.15,b.door[1]-.35,
+            .17,.58,.17,0,Math.PI/2]));
+      }
       if(b.kind==='farm'&&types.has('harvest'))
         batch(b.id+' harvest','flake',0xf29737,Array.from({length:b.w*b.h},(_,i)=>
           [b.x+i%b.w,.48,b.y+Math.floor(i/b.w),.3,.31,.3]));

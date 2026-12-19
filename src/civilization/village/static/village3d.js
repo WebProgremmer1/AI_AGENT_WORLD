@@ -98,13 +98,25 @@ function createVillageView(canvas, inspect) {
     contract_pending:'Promise',contract_kept:'Kept ✓',contract_broken:'Default',
     pantry_meal:'Pantry meal',went_hungry:'Hungry',contributed:'Donated',
     voted:'Voted',trained:'New job',quarried:'Stone',workshop_repaired:'Repaired',
-    arrived_in_village:'Arrived',training_started:'Training'
+    arrived_in_village:'Arrived',training_started:'Training',training_failed:'Training stopped',
+    contract_active:'Accepted',contract_declined:'Promise declined',
+    daily_meal:'Ate',tool_broke:'Tool broke',shelter_built:'Shelter built'
   };
+  const majorEvents = new Set(['trade_accepted','gift_given','contract_kept','contract_broken',
+    'workshop_repaired','arrived_in_village','went_hungry','trained','tool_broke','shelter_built']);
   function signal(events,tick){
     if(lastFrame && tick<lastFrame.tick)notices.clear();
     for(const e of events){
-      if(e.actor && eventNames[e.type] && tick-e.tick<=3)
-        notices.set(e.actor,{label:eventNames[e.type],until:e.tick+4});
+      if(!e.actor || e.tick>tick || tick-e.tick>3)continue;
+      const output=Object.entries(e.data||{}).find(([item,n])=>
+        ['food','wood','tools','stone'].includes(item)&&n>0);
+      const label=e.type==='work_completed'&&output
+        ? '+'+output[1]+' '+output[0] : eventNames[e.type];
+      if(!label)continue;
+      const priority=majorEvents.has(e.type)?2:e.type==='daily_meal'?0:1;
+      const previous=notices.get(e.actor);
+      if(previous && previous.until>=tick && previous.priority>priority)continue;
+      notices.set(e.actor,{label,until:e.tick+4,priority});
     }
   }
   function labelMaterial(label){
@@ -141,9 +153,10 @@ function createVillageView(canvas, inspect) {
   }
   function draw(s,pos,id,now){
     selected=id; lastFrame=s;
+    for(const [citizen,notice] of notices)if(notice.until<s.tick)notices.delete(citizen);
     types=new Set((s.active_events||[]).map(e=>e.type));
     const key=JSON.stringify([s.width,s.height,s.buildings,s.obstacles,[...types]]);
-    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3))]);
+    const currentEffects=JSON.stringify([key,s.community.storm,s.community.ballot,s.community.sharing_custom,s.community.sheltered,s.community.technologies,Math.min(12,Math.ceil(s.community.pantry/3)),Math.min(9,Math.ceil(s.woodlot_stock/4))]);
     if(currentEffects!==effectKey){effects.rebuild(s,types);effectKey=currentEffects;}
     effects.animate(now);
     if(signature!==key){signature=key;build(s);}
