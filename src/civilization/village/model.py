@@ -143,6 +143,9 @@ class Contract(BaseModel):
     status: Literal["pending", "active", "declined", "expired", "kept", "broken"] = "pending"
     accepted_tick: int | None = None
     outcome_event: int | None = None
+    # A repayment ruled by a group's leader is delivered into this group's store
+    # (rules version 4); None for ordinary agreements between two villagers.
+    store: str | None = None
 
 
 class Message(BaseModel):
@@ -153,6 +156,9 @@ class Message(BaseModel):
     offer_id: str | None = None
     sent_tick: int
     deliver_tick: int
+    # A witness's structured account of a theft (rules version 4): kind "report" (to the
+    # group's leader) or "confront" (to the thief), with thief, group, food and event.
+    report: dict[str, int | str] | None = None
 
 
 OfferStatus = Literal["pending", "accepted", "rejected", "countered", "cancelled", "expired"]
@@ -228,6 +234,7 @@ class Group(BaseModel):
     barred: dict[str, int] = {}  # citizen -> tick when barring ends
     history: list[int] = []
     unseen_losses: list[int] = []  # theft event ids the leader has not yet noticed
+    cases: list[int] = []  # theft event ids the leader has already acted on
 
 
 class HelpRequest(BaseModel):

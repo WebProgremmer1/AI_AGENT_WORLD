@@ -39,6 +39,11 @@ SALIENCE: dict[str, float] = {
     "help_given": 0.85,
     "help_refused": 0.85,
     "food_stolen": 0.9,
+    "accused": 0.9,
+    "admitted": 0.85,
+    "denied": 0.85,
+    "ruling_announced": 0.9,
+    "complaint_unheard": 0.8,
     "environment_started": 0.9,
     "environment_ended": 0.9,
     "message_delivered": 0.6,
@@ -77,7 +82,9 @@ PUBLIC = {
     "shelter_built",
     "workshop_repaired",
     "sharing_custom",
+    "ruling_announced",  # a claim everyone hears; the theft itself stays hidden
 }
+JUSTICE = {"accused", "admitted", "denied", "ruling_announced", "complaint_unheard"}
 
 Kind = Literal["working", "episodic", "semantic"]
 Provenance = Literal["personally_observed", "reported_statement", "inference"]
@@ -339,6 +346,14 @@ def _describe(
         msg = next((m for m in village.messages if m.id == msg_id), None)
         if msg is None:
             return None
+        if msg.report:  # a witness's account of a theft: who said it, about whom
+            details["theft_event"] = msg.report["event"]
+            details["group"] = msg.report["group"]
+            details["food"] = msg.report["food"]
+            if msg.report["kind"] == "report":
+                details.update(evidence="reported", source=msg.sender, thief=msg.report["thief"])
+            else:
+                details["confronted_by"] = msg.sender
         return f'{other} told me: "{msg.text}"', "reported_statement", details
     if kind == "message_sent":
         if cid != actor:
@@ -389,6 +404,11 @@ def _describe(
         if cid == actor:
             return f"I refused to help {other}.", "personally_observed", details
         return f"{other} refused to help me.", "personally_observed", details
+    if kind in JUSTICE:
+        details.update({k: v for k, v in event.data.items() if k in ("group", "ruling")})
+        if kind == "ruling_announced":  # announced to everyone: a claim, not the truth
+            details.update(leader=actor or "", suspect=event.target or "")
+            return event.message, "reported_statement", details
     if kind in PUBLIC:
         env_id = event.data.get("env_id")
         env = next((e for e in village.environment if e.id == env_id), None)
@@ -423,6 +443,10 @@ def _tags(event: Event, details: dict[str, int | str]) -> list[str]:
         tags |= {"hunger", "food"}
     elif kind.startswith("work_") or kind.startswith("tool_"):
         tags.add("work")
+    if kind in JUSTICE or "theft_event" in details:
+        tags.add("theft")
+    if kind == "ruling_announced":
+        tags.add("ruling")
     if "env_type" in details:
         tags.add(str(details["env_type"]))
     return sorted(tags)

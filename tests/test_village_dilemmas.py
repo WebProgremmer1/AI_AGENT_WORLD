@@ -108,7 +108,7 @@ def test_engine_answers_before_next_decision_and_records_it():
 def test_pose_needs_version_4_and_a_registered_kind():
     e = engine3()
     with pytest.raises(ValueError, match="handler"):
-        e.pose("ruling", "emma", OPTIONS, [])  # no handler until a later task adds one
+        e.pose("recruit", "emma", OPTIONS, [])  # no handler until a later task adds one
     register_test_kind(e)
     with pytest.raises(ValueError, match="option"):
         e.pose("help", "emma", OPTIONS[:1], [])

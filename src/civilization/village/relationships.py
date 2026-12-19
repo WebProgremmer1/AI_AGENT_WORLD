@@ -113,6 +113,17 @@ class RelationshipBook(BaseModel):
                                 f"{name} traded me {product} they produced",
                             )
                         )
+        elif event.type == "denied" and event.actor and event.target:
+            if event.data.get("trusted_witness"):
+                name = village.citizens[event.actor].name
+                reason = f"{name} denied what a witness I trust saw"
+                planned.append((event.target, event.actor, "trust", -5, reason))
+        elif event.type == "ruling_announced" and event.actor and event.target:
+            delta = {"bar": -3, "expel": -3, "forgive": 3}.get(str(event.data.get("ruling")), 0)
+            if delta:
+                leader = village.citizens[event.actor].name
+                verb = "forgave me" if delta > 0 else "punished me"
+                planned.append((event.target, event.actor, "trust", delta, f"{leader} {verb}"))
         elif event.type in ("contract_kept", "contract_broken") and event.actor and event.target:
             contract = village.contracts.get(str(event.data.get("contract_id")))
             if contract and contract.outcome_event == event.id:

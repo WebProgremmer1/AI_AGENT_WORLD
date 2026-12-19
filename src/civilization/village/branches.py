@@ -138,6 +138,10 @@ def strip_newer_fields(actual: dict, version: int) -> None:
     if version < 4:
         for key in ("groups", "dilemmas", "help_requests", "next_dilemma_id", "next_help_id"):
             village.pop(key, None)
+        for message in village.get("messages", []):
+            message.pop("report", None)
+        for contract in village.get("contracts", {}).values():
+            contract.pop("store", None)
     for citizen in village["citizens"].values():
         if version < 4:
             for key in ("group", "drawn_today", "theft_day"):

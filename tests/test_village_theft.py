@@ -15,7 +15,8 @@ FAR = 30  # a tile offset far from everything
 
 
 class Answers:
-    """Waits, and answers every dilemma with a fixed option."""
+    """Waits, and answers every theft or help dilemma with a fixed option (the later
+    reports, responses and rulings by script)."""
 
     def __init__(self, option="take"):
         self.option = option
@@ -24,6 +25,8 @@ class Answers:
         return Decision(action=Wait(duration=1))
 
     def answer(self, d):
+        if d.kind in ("report", "response", "ruling"):
+            return scripted_answer(d), "scripted"
         assert self.option in d.option_ids(), d.option_ids()
         return self.option, "test"
 

@@ -103,6 +103,12 @@ def turn_prompt(obs: Observation) -> str:
             f"{k.id} ({k.status}): {k.proposer} promises {k.delivery.describe()} "
             f"to {k.recipient} by tick {k.due_tick}. Advance from recipient at "
             f"acceptance: {k.advance.describe()}."
+            + (
+                f" A repayment: deliver it into the {k.store} store, standing at "
+                f"{obs.stores.get(k.store, 'its door')}."
+                if k.store
+                else ""
+            )
         )
     if r.training_ticks:
         options = ", ".join(

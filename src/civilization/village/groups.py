@@ -65,6 +65,19 @@ def apply(engine: "VillageEngine", c: Citizen, a: GroupAction, why: str) -> None
         )
 
 
+def set_membership(v: Village, cid: str, group_id: str | None) -> None:
+    """Move a villager into a group (or out of every group). The only way membership
+    changes, so `Citizen.group` and `Group.members` always agree."""
+    if group_id is not None and group_id not in v.groups:
+        raise ValueError(f"there is no group {group_id!r}")
+    for group in v.groups.values():
+        if cid in group.members:
+            group.members.remove(cid)
+    v.citizens[cid].group = group_id
+    if group_id is not None:
+        v.groups[group_id].members.append(cid)
+
+
 # --- asking for help ----------------------------------------------------------------
 
 
@@ -449,6 +462,9 @@ def steal(engine: "VillageEngine", thief: Citizen, group: Group, amount: int) ->
         else:
             text = f"I saw someone near the {group.name} store when food went missing."
         engine.memory.record_witness(cid, event, evidence, text, v)
+    from civilization.village import justice  # justice builds on groups
+
+    justice.after_theft(engine, event, seen)
 
 
 def discover_losses(engine: "VillageEngine", c: Citizen) -> None:
@@ -477,3 +493,6 @@ def discover_losses(engine: "VillageEngine", c: Citizen) -> None:
                 v,
             )
         group.unseen_losses = []
+        from civilization.village import justice  # justice builds on groups
+
+        justice.consider(engine, group)

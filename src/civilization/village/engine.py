@@ -20,7 +20,7 @@ from concurrent.futures import Executor, Future
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from civilization.village import community, contracts, groups
+from civilization.village import community, contracts, groups, justice
 from civilization.village.actions import (
     AcceptTrade,
     AnyAction,
@@ -116,6 +116,16 @@ class VillageEngine:
             lambda d: groups.theft_valid(self, d),
             lambda d, option: groups.theft_apply(self, d, option),
         )
+        for kind, valid, resolve in (
+            ("report", justice.report_valid, justice.report_apply),
+            ("response", justice.response_valid, justice.response_apply),
+            ("ruling", justice.ruling_valid, justice.ruling_apply),
+        ):
+            self.register(
+                kind,
+                lambda d, valid=valid: valid(self, d),
+                lambda d, option, resolve=resolve: resolve(self, d, option),
+            )
 
     # --- public ---------------------------------------------------------------
 
@@ -524,15 +534,17 @@ class VillageEngine:
 
     def _deliver_messages(self) -> None:
         v = self.village
-        for m in v.messages:
-            if m.deliver_tick == v.tick:
-                self._log(
-                    "message_delivered",
-                    m.recipient,
-                    f"{self._name(m.recipient)} received a message from {self._name(m.sender)}.",
-                    target=m.sender,
-                    message_id=m.id,
-                )
+        delivered = [m for m in v.messages if m.deliver_tick == v.tick]
+        for m in delivered:
+            self._log(
+                "message_delivered",
+                m.recipient,
+                f"{self._name(m.recipient)} received a message from {self._name(m.sender)}.",
+                target=m.sender,
+                message_id=m.id,
+            )
+        if self.rules_version >= 4:
+            justice.after_delivery(self, delivered)
 
     def _expire_offers(self) -> None:
         v = self.village
