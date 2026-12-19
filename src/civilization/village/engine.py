@@ -1367,6 +1367,8 @@ class VillageEngine:
         self.memory.record_event(event, self.village)
         if event.type == "ruling_announced" and self.rules_version >= 4:
             sides.after_ruling(self, event)
+        if event.type == "help_requested" and self.rules_version >= 4:
+            sides.after_help_request(self, event)
 
 
 def default_engine(village: Village | None = None) -> VillageEngine:

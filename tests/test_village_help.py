@@ -20,6 +20,8 @@ class Answers:
         return Decision(action=Wait(duration=1))
 
     def answer(self, d):
+        if d.kind == "recruit":  # a rival leader's side thought, not what these tests are about
+            return "ignore", "test"
         assert self.option in d.option_ids(), d.option_ids()
         return self.option, "test"
 
@@ -67,7 +69,7 @@ def test_own_food_gift_comes_from_the_helpers_pocket():
     e.village.citizens["oliver"].inventory["food"] = 10
     e.village.citizens["arthur"].inventory["food"] = 0
     ask(e, "arthur", "oliver", 2)
-    e.step()
+    e.run(2)  # one dilemma is answered per step: the rival invitation thought comes first
     given = [ev for ev in e.events if ev.type == "help_given"]
     assert given[0].data["source"] == "own" and given[0].data["food"] == 2
     assert e.village.citizens["oliver"].count("food") <= 8
@@ -139,7 +141,9 @@ def test_helper_without_means_refuses_at_once():
     e.village.citizens["oliver"].inventory["food"] = 0
     e.village.groups["oliver_stores"].store_food = 0
     ask(e, "arthur", "oliver", 1)
-    assert e.village.dilemmas == []
+    assert [d.kind for d in e.village.dilemmas] == [
+        "recruit"
+    ]  # no help dilemma, only the invite thought
     assert "help_refused" in types(e)
 
 

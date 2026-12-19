@@ -53,6 +53,23 @@ def after_ruling(engine: "VillageEngine", ruling: Event) -> None:
             pose_recruit(engine, group, v.citizens[suspect], ruling)
 
 
+def after_help_request(engine: "VillageEngine", request: Event) -> None:
+    """A villager outside a group's membership who asks that group's leader for help may be
+    invited by that leader (one open invitation thought per leader and villager)."""
+    v = engine.village
+    asker, helper = request.actor, request.target
+    if asker not in v.citizens or helper not in v.citizens:
+        return
+    for group in sorted(v.groups.values(), key=lambda g: g.id):
+        if group.leader != helper or asker in group.members:
+            continue
+        if any(
+            d.kind == "recruit" and d.citizen == helper and d.subject == asker for d in v.dilemmas
+        ):
+            continue
+        pose_recruit(engine, group, v.citizens[asker], request)
+
+
 def _heard(engine: "VillageEngine", leader: str, ruling: Event) -> bool:
     window = RECRUIT_DAYS * engine.village.rules.ticks_per_day
     return any(

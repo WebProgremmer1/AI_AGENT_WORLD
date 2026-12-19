@@ -183,3 +183,37 @@ def test_village_rejects_membership_that_disagrees_with_the_group():
     v.citizens["oliver"].group = "emma_table"  # not listed in the group
     with pytest.raises(ValidationError):
         Village.model_validate(v.model_dump())
+
+
+def ask(e, asker, helper):
+    return e._log(
+        "help_requested",
+        asker,
+        f"{asker} asked {helper} for 2 food.",
+        target=helper,
+        food=2,
+        request_id=99,
+    )
+
+
+def test_request_to_rival_leader_prompts_recruit_but_not_from_own_member():
+    e = village()
+    set_membership(e.village, "emma", "emma_table")
+    set_membership(e.village, "sophie", "sophie_hearth")
+    set_membership(e.village, "oliver", "emma_table")
+    req = ask(e, "oliver", "sophie")
+    (d,) = [x for x in e.village.dilemmas if x.kind == "recruit"]
+    assert (d.citizen, d.subject, d.group, d.about_event) == (
+        "sophie",
+        "oliver",
+        "sophie_hearth",
+        req.id,
+    )
+    ask(e, "oliver", "sophie")  # asking again while the first is open: no duplicate
+    assert len([x for x in e.village.dilemmas if x.kind == "recruit"]) == 1
+    # a member asking their own leader is no reason to recruit
+    e2 = village()
+    set_membership(e2.village, "emma", "emma_table")
+    set_membership(e2.village, "sophie", "sophie_hearth")
+    ask(e2, "oliver", "emma")
+    assert not [x for x in e2.village.dilemmas if x.kind == "recruit"]
