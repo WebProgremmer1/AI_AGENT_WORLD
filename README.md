@@ -12,12 +12,16 @@ cp .env.example .env   # add your ANTHROPIC_API_KEY
 
 ## Running
 
-The 2D village (CIVILIZATION_SPEC.md, milestone 1):
+The 2D village (CIVILIZATION_SPEC.md, milestones 1–3):
 
 ```bash
 uv run civilization village                  # then open http://127.0.0.1:8000
 uv run civilization village --policy llm     # citizens decide with Claude (uses the API)
+uv run civilization village --load my-save   # start from a save made in the page
 ```
+
+In the page, the Experiments panel triggers droughts, harvests and wood shortages and saves or
+loads the village; the inspector shows each citizen's relationships and memories.
 
 The older text-based engine:
 

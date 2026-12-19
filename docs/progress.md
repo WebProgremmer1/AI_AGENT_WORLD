@@ -101,8 +101,78 @@ nobody goes hungry. In M1, without trading, Arthur and Oliver went hungry from d
 - One action per decision. A message can't yet be attached to an offer; send it as a
   separate action.
 
-## Next: spec Milestone 3
-Short-term, episodic and semantic memory with source IDs and bounded retrieval; reflection.
-Directional trust, affinity and respect with event provenance and no double counting.
-Player-triggered drought, harvest and wood-shortage events from the experiment panel. Metrics
-(trade counts by status, realised barter ratios). Save and load.
+## Spec Milestone 3: memory, relationships and experiments ✅ (2026-12-18)
+
+Run it:
+
+```bash
+uv run civilization village                    # open http://127.0.0.1:8000, use the Experiments panel
+uv run civilization village --load my-save     # start from saves/my-save.json
+uv run pytest tests/test_village_experiments.py tests/test_village_relationships.py \
+  tests/test_village_memory.py tests/test_village_saves.py
+```
+
+Walkthrough: pause, pick Drought (mild or severe) and a number of days, press Apply event, then
+Play. The header turns red, a banner counts down the days and the farm turns parched. In the
+feed, farm work shows "(conditions: output x0.5)". Select a citizen: Relationships shows both
+directions with every change and its source event; Memory shows beliefs, recent and long-term
+memories, each citing `evt-…`/`mem-…` sources. "Village figures" counts offers by outcome,
+actual exchange rates, hunger, stocks and recent relationship changes. Save, Start over, then
+Load restores the run (paused).
+
+Design: `docs/superpowers/specs/2026-12-18-spec-m3-memory-experiments-design.md`.
+Plan: `docs/superpowers/plans/2026-12-18-spec-m3-memory-experiments.md`.
+
+| Spec item | Where |
+|---|---|
+| Drought (mild ×0.5, severe ×0.3), abundant harvest (×1.5), wood shortage (stock and capacity halved), 1–10 days, validated presets | `world_events.py` |
+| Events start/end first in the tick; effective output derived from active events, baseline never overwritten; output = floor((base + tool) × event × hunger) | `engine._update_environment`, `_complete_work`, `_yield` |
+| Citizens see active events (observation, prompt "Conditions:"), get a "conditions changed" trigger and a memory | `observation.py`, `orchestrator.py`, `prompts.py` |
+| Directed trust / affinity / respect, −100..100, from resolved events only; gift → affinity +10 (recipient → giver); completed trade → trust +3 both ways; respect +2 for goods of the partner's own making | `relationships.py` |
+| Refusals, counters, expiries and withdrawals change nothing; each change logs reason and event ID; replaying an event applies nothing | same, tests |
+| Working window (8), episodic memories (salience ≥ 0.5, max 200), beliefs (max 20), each with source event IDs, participants, tags, provenance, confidence | `memory.py` |
+| Messages are kept as "reported_statement", beliefs as "inference"; two citizens remember a trade in their own words | same |
+| Bounded retrieval before each decision: at most 5 long-term memories and 3 beliefs, ranked by salience, people involved, tags and recency | `MemoryBook.retrieve`, `engine._observe_for_decision` |
+| Daily reflection: deterministic in mock mode; one LLM call per citizen per day in LLM mode (within the budget); beliefs citing memories the citizen doesn't own are dropped | `reflection.py`, `llm_policy.reflect` |
+| Metrics from the ledger: offers by status, realised barter rates by resource pair, gifts, hungry days, stocks, relationship changes | `metrics.py`, `GET /api/metrics` |
+| Save/load the complete state (village, events, full log, memories, relationships, policy and budget state) as JSON; restored mock runs continue identically | `saves.py`, `/api/save`, `/api/saves`, `/api/load`, `--load` |
+| Experiment panel, active-event banner, farm tint, inspector Relationships and Memory tabs, figures panel | `static/` |
+
+What the mock runs show (12 days, drought from day 1):
+
+| Run | Trades accepted | Rejected | Countered | Hungry days | Emma's food at the end |
+|---|---|---|---|---|---|
+| Baseline | 19 | 3 | 0 | 0 | 114 |
+| Mild drought, 10 days | 19 | 3 | 0 | 0 | 44 |
+| Severe drought, 10 days | 15 | 5 | 1 | Arthur 2 | 8 |
+
+A mild 2-day drought is visible mechanically (Emma's farm output fell from 18 to 7 food on
+day 2) but changes no trades: Emma's stock absorbs it. Only a long severe drought shifts
+behaviour: fewer trades, a scripted counter-offer ("Food is scarce for me, so I can only give 1
+food for 3 wood") and hunger. These reactions are scripted mock rules, labelled "(scripted)".
+Real adaptation is for the LLM policy.
+
+### Not verified
+- **No live LLM run yet** (no credentials). LLM reflection and the new prompt sections are tested
+  against a fake model only.
+- The page has no automated JavaScript tests. It was checked by hand in the browser: drought,
+  banner, tabs, figures, save → start over → load.
+
+### Assumptions to confirm
+- Respect +2 toward a partner who traded goods of their own occupation's product (the spec gives
+  no respect rule).
+- Relationship labels (friend: affinity ≥ 20 and trust ≥ 5; trusted partner: trust ≥ 10; rival:
+  affinity ≤ −20; distrustful: trust ≤ −10) are display only.
+- A wood shortage halves the current stock and the forest's capacity while it lasts.
+- Salience values (gift 0.85, completed trade 0.7, hunger 0.8, event change 0.9, …) and the
+  retrieval weights.
+- Several events can be active at once; their multipliers multiply.
+- Saves are JSON files in `saves/` (git-ignored). Model calls in flight aren't saved.
+- Mock reactions: counter for half when giving would leave less than a reserve (farmer: 6 food);
+  stop proposing to someone for the rest of the day after two of my offers to them expired.
+
+## Next: spec Milestone 4
+Grow the population from 3 to 5, then 10–20, measuring model-call cost and responsiveness. Add
+Sophie and other profiles, more occupations, contracts and shared resources once their
+prerequisites work. Richer visuals, a relationship network, timeline branching and comparison of
+experiments.

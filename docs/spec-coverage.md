@@ -1,5 +1,9 @@
 # Coverage of CIVILIZATION_SPEC.md
 
+> **Note:** this page covers the older text engine. The new 2D village (`src/civilization/village/`)
+> now implements spec milestones 1–3, including §8 relationships, §9 memory, §10 events, §12
+> metrics and §13 save/load: see `docs/progress.md`.
+
 > Checked 2026-12-18 against branch `emergence-baseline`.
 > ✅ done · 🟡 partly done / done differently · ❌ missing
 
