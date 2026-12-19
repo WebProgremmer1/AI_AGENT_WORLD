@@ -123,11 +123,13 @@ in mock mode, with no page, and prints one row per village:
 - hungry citizen-days, end-of-run forest stock, each citizen's food/wood/tools at the end
 
 `--policy llm` runs the same with Claude, stops at the village-wide call cap and reports actual
-calls and tokens if the client exposes them. Results go into `docs/progress.md`.
+calls (token counts are left for a later step). Results go into `docs/progress.md`.
 
 ### Page
 
-The page already lists any number of citizens and spreads crowded ones on a tile. Check with 5:
+The figures panel gains a "By job" table: citizens, current food/wood/tools and hungry days
+summed per job. The page already lists any number of citizens and spreads crowded ones on a
+tile. Check with 5:
 the citizen list fits, the figures panel's per-citizen rows fit, and two workers at one door are
 both visible and clickable. Fix what doesn't.
 
