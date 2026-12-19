@@ -64,7 +64,23 @@ class RelationshipBook(BaseModel):
         """Apply the rules for one logged event. Returns the changes actually made."""
         r = village.rules
         planned: list[tuple[str, str, Dimension, int, str]] = []
-        if event.type == "gift_given" and event.actor and event.target:
+        if (
+            event.type == "clan_investigation"
+            and event.data.get("finding") == "contradicted"
+            and event.actor
+            and event.target
+            and event.actor != event.target
+        ):
+            planned.append(
+                (
+                    event.actor,
+                    event.target,
+                    "trust",
+                    -8,
+                    "The evidence contradicted this citizen's accusation",
+                )
+            )
+        elif event.type == "gift_given" and event.actor and event.target:
             what = Items(**{k: v for k, v in event.data.items() if k in Items.model_fields})
             giver = village.citizens[event.actor].name
             planned.append(

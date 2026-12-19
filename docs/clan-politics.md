@@ -36,3 +36,30 @@ diplomatic controls in either mode.
 
 Clan state is stored with the village. Older saves load with the feature
 disabled, and villages that have not formed clans omit this state when saved.
+
+## Additional controls
+
+Expand **Governance, duties and treaty terms** to choose a forest, quarry or
+farm, or to require a member vote or council majority before declaring war.
+Clan members can guard the disputed site, escort supplies, refuse duty, leave,
+or make contributions. With no ceasefire, interclan trade requires a nearby
+escort. A neutral clan can offer supplies. After the war, residents with spare
+food can support an injured clanmate.
+
+The response to a demand can include a counteroffer, rejection, or acceptance
+of peace terms. Peace can share access, reopen trade, or require compensation.
+Compensation stays pending until the payer has food beyond their next meal.
+The clans can also agree to a three-day nonaggression pact.
+
+Claims may retain their wording or become exaggerated in retelling. Witnesses
+can challenge an account, authors can retract accusations, and an investigator
+can publish a finding based on testimony already received. A substantiated
+challenge can affect trust and support a leadership change. The perspective
+panel presents the selected citizen's accounts and keeps the overall dashboard
+available for observer play.
+
+To repeat the Chromium smoke test, install Playwright in your test environment,
+run `python -m playwright install chromium`, then run
+`python tests/browser/clan_flow.py` from the repository root. The test starts
+a temporary local server with scripted witness and travel positions, drives
+the dashboard controls, and saves and reloads the result in a temporary directory.

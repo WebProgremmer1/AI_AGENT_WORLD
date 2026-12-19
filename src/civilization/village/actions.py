@@ -139,7 +139,7 @@ class Quarry(BaseModel):
 class ClanStatement(BaseModel):
     type: Literal["clan_statement"] = "clan_statement"
     incident: int = Field(ge=0)
-    statement: Literal["accuse", "testify", "withhold"]
+    statement: Literal["accuse", "suspect", "testify", "mislead", "withhold"]
 
 
 class ClanDiplomacy(BaseModel):

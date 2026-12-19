@@ -185,7 +185,7 @@ CLAN_STATEMENT_TOOL = _tool(
     "clan_statement",
     "Choose one of the listed statements about a reported incident.",
     incident=_integer("Incident number from your list."),
-    statement={"type": "string", "enum": ["accuse", "testify", "withhold"]},
+    statement={"type": "string", "enum": ["accuse", "suspect", "testify", "mislead", "withhold"]},
 )
 
 

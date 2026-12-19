@@ -101,6 +101,8 @@ function createVillageView(canvas, inspect) {
     voted:'Voted',trained:'New job',quarried:'Stone',workshop_repaired:'Repaired',
     arrived_in_village:'Arrived',training_started:'Training',training_failed:'Training stopped',
     contract_active:'Accepted',contract_declined:'Promise declined',
+    clan_announcement:'Speaking',clan_rumor:'Sharing news',clan_investigation:'Inquiry',
+    clan_contest:'Confrontation',clan_duty:'On duty',
     daily_meal:'Ate',tool_broke:'Tool broke',shelter_built:'Shelter built'
   };
   const majorEvents = new Set(['trade_accepted','gift_given','contract_kept','contract_broken',

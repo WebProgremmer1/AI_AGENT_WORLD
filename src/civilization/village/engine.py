@@ -114,6 +114,7 @@ class VillageEngine:
         for cid in order:
             self._advance(v.citizens[cid])
         if v.politics.dispute is not None:
+            conflict.expire_control(self)
             conflict.share(self)
         self._deliver_messages()
         self._expire_offers()
@@ -502,6 +503,14 @@ class VillageEngine:
     # --- decisions --------------------------------------------------------------
 
     def _decide(self, c: Citizen) -> None:
+        if c.activity.type == "idle" and (destination := conflict.duty_site(self, c.id)):
+            if c.tile == self.village.buildings[destination].door:
+                self._apply(c, Wait(duration=1), "On clan duty")
+                return
+            travel = MoveTo(destination_id=destination)
+            if self.validate(c, travel) is None:
+                self._apply(c, travel, "Travelling on clan duty")
+                return
         if self.executor is None:
             decision = self.policies[c.id].decide(self._observe_for_decision(c))
             if not isinstance(decision, Decision):
@@ -764,6 +773,8 @@ class VillageEngine:
         if isinstance(action, CounterTrade):
             return self._check_terms(c, action.gives, action.requests)
         proposer = v.citizens[offer.proposer]  # AcceptTrade
+        if conflict.trade_suspended(self, c.id, proposer.id):
+            return "trade between the warring clans is suspended without a ceasefire"
         return (
             self._check_near(c, offer.proposer)
             or self._lacks(proposer, offer.gives, f"{proposer.name} no longer has")

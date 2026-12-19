@@ -17,6 +17,7 @@ class Incident(BaseModel):
     location: str
     witnesses: list[str]
     food_lost: int
+    responsible: str | None = None
 
 
 class Reception(BaseModel):
@@ -30,6 +31,9 @@ class Claim(BaseModel):
     author: str
     tick: int
     accused: str | None = None  # None attributes the damage to weather.
+    wording: Literal["standard", "suspected", "exaggerated", "withdrawal"] = "standard"
+    derived_from: int | None = None
+    intent: Literal["report", "suspect", "mislead"] = "report"
     receptions: list[Reception] = Field(default_factory=list)
 
 
@@ -53,7 +57,14 @@ class Dispute(BaseModel):
     pact_response: Literal["honored", "refused"] | None = None
     rejected: list[str] = Field(default_factory=list)
     control_until: int = 0
+    governance: dict[str, Literal["leader", "vote", "council"]] = Field(default_factory=dict)
+    ballots: dict[str, dict[str, bool]] = Field(default_factory=dict)
+    duties: dict[str, Literal["guard", "escort", "refuse"]] = Field(default_factory=dict)
+    peace_terms: Literal["shared access", "compensation", "restore trade"] = "shared access"
+    nonaggression_offer: str | None = None
+    nonaggression_until: int = 0
     public_pressure: int = 0
+    last_diplomacy_tick: int = 0
 
     @property
     def war(self) -> War | None:
@@ -126,6 +137,14 @@ def storm_damage(engine: "VillageEngine") -> None:
 
 
 def label(claim: Claim) -> str:
+    if claim.wording == "withdrawal":
+        return "I withdraw my accusation."
+    if claim.intent == "report" and claim.accused:
+        return f"I saw members of {claim.accused} take supplies."
+    if claim.wording == "exaggerated":
+        return f"{claim.accused} destroyed all our supplies."
+    if claim.wording == "suspected":
+        return f"I suspect {claim.accused} took or damaged supplies."
     if claim.accused:
         return f"{claim.accused} damaged the food store."
     return "The storm damaged the food store."
@@ -141,7 +160,11 @@ def belief(engine: "VillageEngine", citizen: str, claim: Claim) -> Stance | None
     politics = engine.village.politics
     incident = politics.incidents[claim.incident]
     if citizen in incident.witnesses:
-        return "disbelieves" if claim.accused else "believes"
+        return (
+            "believes"
+            if claim.accused == incident.responsible and claim.wording != "exaggerated"
+            else "disbelieves"
+        )
 
     def confidence(account: Claim) -> int:
         if citizen == account.author:
@@ -164,7 +187,18 @@ def belief(engine: "VillageEngine", citizen: str, claim: Claim) -> Stance | None
         ),
         default=0,
     )
-    score = confidence(claim) - max(0, opposing)
+    corroboration = len({r.speaker for r in claim.receptions if r.listener == citizen}) > 1
+    score = confidence(claim) - max(0, opposing) + 5 * corroboration
+    if claim.wording == "suspected":
+        score -= 5
+    if any(
+        other.wording == "withdrawal"
+        and other.derived_from is not None
+        and politics.claims[other.derived_from] is claim
+        and knows(other, citizen)
+        for other in politics.claims
+    ):
+        score -= 30
     if claim.accused == politics.membership.get(citizen):
         score -= 10
     return "believes" if score >= 10 else "disbelieves" if score <= -10 else "unsure"
@@ -175,9 +209,20 @@ def publish(
     author: str,
     incident: int,
     accused: str | None,
+    wording: Literal["standard", "suspected", "exaggerated", "withdrawal"] = "standard",
+    derived_from: int | None = None,
+    intent: Literal["report", "suspect", "mislead"] = "report",
 ) -> None:
     village = engine.village
-    claim = Claim(incident=incident, author=author, tick=village.tick, accused=accused)
+    claim = Claim(
+        incident=incident,
+        author=author,
+        tick=village.tick,
+        accused=accused,
+        wording=wording,
+        derived_from=derived_from,
+        intent=intent,
+    )
     village.politics.claims.append(claim)
     engine._log("clan_announcement", author, f"{engine._name(author)}: “{label(claim)}”")
     for listener in village.citizens:
@@ -193,8 +238,35 @@ def share(engine: "VillageEngine") -> None:
             if belief(engine, speaker, claim) != "believes":
                 continue
             for listener in village.citizens:
-                if knows(claim, listener) or village.distance(speaker, listener) > 2:
+                heard = [r for r in claim.receptions if r.listener == listener]
+                if (
+                    listener == claim.author
+                    or len(heard) >= 2
+                    or any(r.speaker == speaker for r in heard)
+                    or village.distance(speaker, listener) > 2
+                ):
                     continue
+                if (
+                    not heard
+                    and claim.accused
+                    and claim.derived_from is None
+                    and speaker != claim.author
+                    and village.tick % 7 == 0
+                    and not any(
+                        c.derived_from == village.politics.claims.index(claim)
+                        for c in village.politics.claims
+                    )
+                ):
+                    variant = Claim(
+                        incident=claim.incident,
+                        author=speaker,
+                        tick=village.tick,
+                        accused=claim.accused,
+                        wording="exaggerated",
+                        derived_from=village.politics.claims.index(claim),
+                    )
+                    village.politics.claims.append(variant)
+                    claim = variant
                 claim.receptions.append(
                     Reception(
                         tick=village.tick,
@@ -219,7 +291,16 @@ def position(engine: "VillageEngine", citizen: str) -> str:
         return "uncertain"
     citizen_state = engine.village.citizens[citizen]
     tolerance = 35 + citizen_state.count("food")
-    if dispute.exhaustion.get(clan or "", 0) >= tolerance:
+    if dispute.duties.get(citizen) == "refuse":
+        return "opposes"
+    if dispute.war and dispute.exhaustion.get(clan or "", 0) >= tolerance:
+        return "opposes"
+    friends = [
+        engine.relationships.get(citizen, cid).affinity
+        for cid, member in politics.membership.items()
+        if member != clan
+    ]
+    if max(friends, default=0) >= 25:
         return "opposes"
     claims = (c for c in politics.claims if c.accused and c.accused != clan)
     opinions = [belief(engine, citizen, claim) for claim in claims]
@@ -234,6 +315,7 @@ def daily(engine: "VillageEngine") -> None:
     dispute = politics.dispute
     if dispute is None:
         return
+    settle_recovery(engine)
     for index, incident in enumerate(politics.incidents):
         claims = [c for c in politics.claims if c.incident == index]
         if (
@@ -242,7 +324,14 @@ def daily(engine: "VillageEngine") -> None:
             and (village.tick >= incident.tick + village.rules.ticks_per_day)
         ):
             leader = politics.leaders["Riverside"]
-            publish(engine, leader, index, None if leader in incident.witnesses else "Hill")
+            accused = incident.responsible if leader in incident.witnesses else "Hill"
+            publish(
+                engine,
+                leader,
+                index,
+                accused,
+                intent="report" if leader in incident.witnesses else "suspect",
+            )
         elif (
             claims and village.tick >= claims[0].tick + village.rules.ticks_per_day
         ) or index in politics.withheld:
@@ -250,18 +339,17 @@ def daily(engine: "VillageEngine") -> None:
                 (
                     cid
                     for cid in incident.witnesses
-                    if not any(c.author == cid and c.accused is None for c in claims)
+                    if not any(c.author == cid and c.intent == "report" for c in claims)
                 ),
                 None,
             )
             if witness is not None:
-                publish(engine, witness, index, None)
+                publish(engine, witness, index, incident.responsible)
     support = sum(position(engine, cid) == "supports" for cid in politics.membership)
     pressure = min(support * 8, 30)
     dispute.tension = min(100, max(0, dispute.tension + pressure - dispute.public_pressure))
     dispute.public_pressure = pressure
-    if dispute.controller and village.tick >= dispute.control_until:
-        dispute.controller = None
+    routine_diplomacy(engine)
     if not dispute.war or dispute.truce_until > village.tick:
         return
     if max(dispute.exhaustion.values(), default=0) >= 70:
@@ -272,7 +360,10 @@ def daily(engine: "VillageEngine") -> None:
             village.citizens[cid]
             for cid, member in politics.membership.items()
             if member == clan
-            and position(engine, cid) == "supports"
+            and (
+                dispute.duties.get(cid) in {"guard", "escort"}
+                or position(engine, cid) == "supports"
+            )
             and dispute.injury_until.get(cid, 0) <= village.tick
         ]
         supplied = [c for c in guards if c.count("food") > village.rules.daily_food]
@@ -300,9 +391,31 @@ class ClanOrder(BaseModel):
         "mediate",
         "honor",
         "refuse",
+        "governance",
+        "vote",
+        "reject_offer",
+        "counteroffer",
+        "challenge",
+        "apologize",
+        "guard",
+        "escort",
+        "stand_down",
+        "leave",
+        "contribute",
+        "repair",
+        "nonaggression",
+        "supply",
+        "site",
+        "leadership",
     ]
     clan: Literal["Riverside", "Hill", "Meadow"] = "Riverside"
     claim: int = Field(default=0, ge=0)
+    citizen: str | None = None
+    site: str | None = None
+    governance: Literal["leader", "vote", "council"] = "leader"
+    approve: bool = True
+    term: Literal["shared access", "compensation", "restore trade"] = "shared access"
+    resource: Literal["food", "wood", "stone"] = "food"
 
 
 def order(engine: "VillageEngine", request: ClanOrder) -> None:
@@ -317,6 +430,8 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
     clan = request.clan
     if clan not in politics.leaders:
         raise ValueError("That clan has not formed.")
+    if apply_civic_order(engine, request):
+        return
     if clan == "Meadow" and request.action not in {
         "investigate",
         "pact",
@@ -333,18 +448,26 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
             if clan in dispute.demands or dispute.war:
                 raise ValueError("A demand is already pending or the clans are at war.")
             dispute.demands.append(clan)
+            dispute.ballots.pop(clan, None)
             dispute.tension = min(100, dispute.tension + 20)
+            dispute.last_diplomacy_tick = village.tick
             engine._log("clan_demand", actor, f"{clan} demanded access to {location.name}.")
         case "reject":
             if other not in dispute.demands or other in dispute.rejected or dispute.war:
                 raise ValueError("The other clan must have an unanswered demand.")
             dispute.rejected.append(other)
             dispute.tension = min(100, dispute.tension + 15)
+            dispute.last_diplomacy_tick = village.tick
             engine._log("clan_rejected", actor, f"{clan} rejected {other}'s demand.")
         case "declare":
             if dispute.war or dispute.tension < 55 or clan not in dispute.rejected:
                 raise ValueError("A declaration requires high tension and a rejected demand.")
+            if dispute.nonaggression_until > village.tick:
+                raise ValueError("A nonaggression agreement is in force.")
+            if not declaration_approved(engine, clan):
+                raise ValueError("The clan has not approved the declaration.")
             dispute.exhaustion.clear()
+            dispute.duties.clear()
             dispute.pact_response = None
             dispute.truce_until = 0
             dispute.peace_offer = None
@@ -377,7 +500,9 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
             if not participants[clan]:
                 raise ValueError("No willing, uninjured members near the disputed location.")
             strength = {
-                name: sum(1 + (c.count("food") > 0) for c in group)
+                name: sum(
+                    1 + (c.count("food") > 0) + (dispute.duties.get(c.id) == "guard") for c in group
+                )
                 for name, group in participants.items()
             }
             winner = clan if strength[clan] > strength[other] else other
@@ -387,7 +512,20 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
             if participants[loser]:
                 citizen = participants[loser][0]
                 dispute.injury_until[citizen.id] = village.tick + village.rules.ticks_per_day
-                citizen.inventory["food"] = max(0, citizen.count("food") - 1)
+                if citizen.count("food"):
+                    citizen.inventory["food"] -= 1
+                    captor = participants[winner][0]
+                    captor.inventory["food"] += 1
+                    politics.incidents.append(
+                        Incident(
+                            tick=village.tick,
+                            cause="theft",
+                            location=location.id,
+                            food_lost=1,
+                            responsible=winner,
+                            witnesses=[c.id for group in participants.values() for c in group],
+                        )
+                    )
             engine._log(
                 "clan_contest", actor, f"{loser} retreated. {winner} controls {location.name}."
             )
@@ -399,6 +537,8 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
             if dispute.peace_offer:
                 raise ValueError("There is already an offer awaiting a response.")
             dispute.peace_offer = f"{clan}:{request.action}"
+            dispute.peace_terms = request.term
+            dispute.last_diplomacy_tick = village.tick
             engine._log("clan_offer", actor, f"{clan} proposed {request.action}.")
         case "accept":
             if not dispute.peace_offer or dispute.peace_offer.startswith(f"{clan}:"):
@@ -411,7 +551,7 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
                 record_agreement(engine, "one-day ceasefire")
                 engine._log("clan_ceasefire", actor, "The clans agreed to a one-day ceasefire.")
             else:
-                conclude(engine, "negotiation")
+                conclude(engine, "negotiation", clan)
         case "pact":
             if dispute.defense_pact or dispute.war or "Meadow" not in politics.leaders:
                 raise ValueError("A pact requires an available neutral clan and peacetime.")
@@ -455,7 +595,7 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
             recipient = "Hill" if offerer == "Riverside" else "Riverside"
             if position(engine, politics.leaders[recipient]) == "supports":
                 raise ValueError("The other leader still supports continuing the dispute.")
-            conclude(engine, "Meadow mediation")
+            conclude(engine, "Meadow mediation", recipient)
         case "investigate":
             investigate(engine, actor, request.claim)
 
@@ -473,15 +613,30 @@ def record_agreement(engine: "VillageEngine", term: str) -> None:
     )
 
 
-def conclude(engine: "VillageEngine", reason: str) -> None:
+def conclude(engine: "VillageEngine", reason: str, payer_clan: str | None = None) -> None:
     dispute = engine.village.politics.dispute
     assert dispute is not None
     if dispute.war:
         dispute.war.ended = engine.village.tick
-    record_agreement(engine, "shared access")
+    term = dispute.peace_terms if payer_clan else "shared access"
+    offerer = dispute.peace_offer.split(":")[0] if dispute.peace_offer else None
+    record_agreement(engine, term)
+    if term == "restore trade":
+        dispute.tension = max(0, dispute.tension - 5)
+    if term == "compensation" and payer_clan and offerer:
+        leaders = engine.village.politics.leaders
+        dispute.agreements[-1].update(
+            fulfilled=False,
+            payer=leaders[payer_clan],
+            recipient=leaders[offerer],
+        )
+        settle_recovery(engine)
+    dispute.ballots.clear()
+    dispute.duties.clear()
     dispute.demands.clear()
     dispute.rejected.clear()
     dispute.peace_offer = None
+    dispute.last_diplomacy_tick = engine.village.tick
     dispute.controller = None
     dispute.tension = max(10, dispute.tension - 30)
     engine._log("clan_peace", None, f"The clans agreed to share the disputed site after {reason}.")
@@ -499,11 +654,21 @@ def investigate(engine: "VillageEngine", actor: str, index: int) -> None:
         c
         for c in politics.claims
         if c.incident == claim.incident
-        and c.accused is None
+        and c.intent == "report"
         and c.author in politics.incidents[c.incident].witnesses
         and knows(c, actor)
     ]
-    result = "inconclusive" if not statements else "contradicted" if claim.accused else "supported"
+    support = claim.wording != "exaggerated" and any(c.accused == claim.accused for c in statements)
+    contradict = any(
+        c.accused != claim.accused or claim.wording == "exaggerated" for c in statements
+    )
+    result = (
+        "supported"
+        if support and not contradict
+        else "contradicted"
+        if contradict and not support
+        else "inconclusive"
+    )
     if any(
         f["claim"] == index and f["actor"] == actor and f["result"] == result
         for f in politics.findings
@@ -516,11 +681,21 @@ def investigate(engine: "VillageEngine", actor: str, index: int) -> None:
             "tick": village.tick,
             "result": result,
             "statements": [c.author for c in statements],
+            "listeners": [
+                cid for cid in village.citizens if cid == actor or village.distance(cid, actor) <= 5
+            ],
         }
     )
     if result == "contradicted" and politics.dispute:
         politics.dispute.tension = max(0, politics.dispute.tension - 15)
-    engine._log("clan_investigation", actor, f"Investigation finding: {result}.")
+    engine._log(
+        "clan_investigation",
+        actor,
+        f"Investigation finding: {result}.",
+        target=claim.author,
+        claim=index,
+        finding=result,
+    )
 
 
 def citizen_view(engine: "VillageEngine", citizen: str) -> dict:
@@ -528,6 +703,10 @@ def citizen_view(engine: "VillageEngine", citizen: str) -> dict:
     return {
         "clan": politics.membership.get(citizen),
         "position": position(engine, citizen),
+        "duty": politics.dispute.duties.get(citizen) if politics.dispute else None,
+        "injured": bool(
+            politics.dispute and politics.dispute.injury_until.get(citizen, 0) > engine.village.tick
+        ),
         "dispute": {
             "location": politics.dispute.location,
             "tension": politics.dispute.tension,
@@ -539,6 +718,16 @@ def citizen_view(engine: "VillageEngine", citizen: str) -> dict:
         }
         if politics.dispute
         else None,
+        "findings": [
+            {
+                "text": label(politics.claims[f["claim"]]),
+                "result": f["result"],
+                "investigator": f["actor"],
+                "tick": f["tick"],
+            }
+            for f in politics.findings
+            if citizen in f.get("listeners", [f["actor"]])
+        ],
         "firsthand": [
             i.model_dump(exclude={"witnesses"})
             for i in politics.incidents
@@ -567,6 +756,14 @@ def observer_view(engine: "VillageEngine") -> dict:
         return {}
     return politics.model_dump() | {
         "at_war": politics.dispute.war is not None,
+        "declaration_approved": {
+            clan: declaration_approved(engine, clan) for clan in politics.leaders
+        },
+        "voters": {
+            clan: eligible_voters(engine, clan)
+            for clan in politics.leaders
+            if politics.dispute.governance.get(clan, "leader") != "leader"
+        },
         "speech": next(
             (
                 event.model_dump()
@@ -605,7 +802,13 @@ def statement_options(engine: "VillageEngine", citizen: str) -> dict[int, list[s
             and not claims
             and index not in politics.withheld
         ):
-            choices = ["testify"] if citizen in incident.witnesses else ["accuse"]
+            choices = (
+                ["testify", "mislead"]
+                if citizen in incident.witnesses and incident.responsible != "Hill"
+                else ["testify"]
+                if citizen in incident.witnesses
+                else ["accuse", "suspect"]
+            )
             options[index] = [*choices, "withhold"]
     return options
 
@@ -615,7 +818,20 @@ def apply_statement(engine: "VillageEngine", citizen: str, incident: int, statem
         engine.village.politics.withheld.append(incident)
         engine._log("clan_withheld", citizen, "The leader reserved judgment on the store damage.")
     else:
-        publish(engine, citizen, incident, "Hill" if statement == "accuse" else None)
+        actual = engine.village.politics.incidents[incident]
+        accused = actual.responsible if statement == "testify" else "Hill"
+        publish(
+            engine,
+            citizen,
+            incident,
+            accused,
+            wording="suspected" if statement == "suspect" else "standard",
+            intent={
+                "accuse": "mislead" if citizen in actual.witnesses else "suspect",
+                "suspect": "suspect",
+                "mislead": "mislead",
+            }.get(statement, "report"),
+        )
 
 
 def observe_exchange(engine: "VillageEngine", event: "Event") -> None:
@@ -652,7 +868,12 @@ def diplomacy_options(engine: "VillageEngine", citizen: str) -> list[str]:
             offers.append("demand")
         if other in dispute.demands and other not in dispute.rejected:
             offers.append("reject")
-        if clan in dispute.rejected and dispute.tension >= 55:
+        if (
+            clan in dispute.rejected
+            and dispute.tension >= 55
+            and dispute.nonaggression_until <= engine.village.tick
+            and declaration_approved(engine, clan)
+        ):
             offers.append("declare")
     return offers
 
@@ -660,3 +881,321 @@ def diplomacy_options(engine: "VillageEngine", citizen: str) -> list[str]:
 def apply_diplomacy(engine: "VillageEngine", citizen: str, choice: str) -> None:
     clan = engine.village.politics.membership[citizen]
     order(engine, ClanOrder.model_validate({"action": choice, "clan": clan}))
+
+
+def eligible_voters(engine: "VillageEngine", clan: str) -> list[str]:
+    politics = engine.village.politics
+    dispute = politics.dispute
+    assert dispute
+    members = [cid for cid, member in politics.membership.items() if member == clan]
+    if dispute.governance.get(clan) == "council":
+        peers = tuple(members)
+        leader = politics.leaders[clan]
+        members.sort(
+            key=lambda cid: (
+                cid != leader,
+                -sum(engine.relationships.get(peer, cid).respect for peer in peers),
+                cid,
+            )
+        )
+        return members[:3]
+    return members
+
+
+def declaration_approved(engine: "VillageEngine", clan: str) -> bool:
+    dispute = engine.village.politics.dispute
+    assert dispute
+    if dispute.governance.get(clan, "leader") == "leader":
+        return True
+    ballots = dispute.ballots.get(clan, {})
+    voters = eligible_voters(engine, clan)
+    return sum(ballots.get(cid, False) for cid in voters) > len(voters) // 2
+
+
+def apply_civic_order(engine: "VillageEngine", request: ClanOrder) -> bool:
+    village = engine.village
+    politics = village.politics
+    dispute = politics.dispute
+    assert dispute
+    clan = request.clan
+    actor = request.citizen or politics.leaders[clan]
+    action = request.action
+    if politics.membership.get(actor) != clan:
+        raise ValueError("Choose a citizen from the represented clan.")
+    other = "Hill" if clan == "Riverside" else "Riverside"
+    match action:
+        case "site":
+            site = village.buildings.get(request.site or "")
+            if (
+                not site
+                or site.kind not in {"forest", "farm", "quarry"}
+                or dispute.demands
+                or dispute.war
+                or clan == "Meadow"
+            ):
+                raise ValueError("Choose a resource site while there is no outstanding dispute.")
+            dispute.location = site.id
+            dispute.tension = min(100, dispute.tension + 5)
+            engine._log(
+                "clan_site", politics.leaders[clan], f"{clan} disputed access to {site.name}."
+            )
+        case "leadership":
+            leader = politics.leaders[clan]
+            if actor == leader or politics.membership.get(actor) != clan:
+                raise ValueError("Choose a different member of this clan.")
+            evidence = any(
+                finding["result"] == "contradicted"
+                and politics.claims[finding["claim"]].author == leader
+                and actor in finding.get("listeners", [finding["actor"]])
+                and knows(politics.claims[finding["claim"]], actor)
+                for finding in politics.findings
+            )
+            if not evidence:
+                raise ValueError("The candidate needs evidence of a contradicted leader claim.")
+            if dispute.war:
+                raise ValueError("Resolve the war before holding a leadership challenge.")
+            politics.leaders[clan] = actor
+            dispute.ballots.pop(clan, None)
+            engine._log(
+                "clan_leader",
+                actor,
+                f"{engine._name(actor)} took leadership of {clan}.",
+                target=leader,
+            )
+        case "governance":
+            if dispute.war or clan in dispute.demands or clan == "Meadow":
+                raise ValueError("Choose a governance rule before issuing a demand.")
+            dispute.governance[clan] = request.governance
+            dispute.ballots.pop(clan, None)
+            engine._log(
+                "clan_governance",
+                politics.leaders[clan],
+                f"{clan} adopted {request.governance} rule.",
+            )
+        case "vote":
+            if (
+                clan not in dispute.rejected
+                or dispute.war
+                or dispute.governance.get(clan, "leader") == "leader"
+                or actor not in eligible_voters(engine, clan)
+            ):
+                raise ValueError("There is no declaration vote open to this citizen.")
+            ballots = dispute.ballots.setdefault(clan, {})
+            if actor in ballots:
+                raise ValueError("This citizen already voted.")
+            ballots[actor] = request.approve
+            engine._log("clan_vote", actor, f"{engine._name(actor)} voted on the war declaration.")
+        case "reject_offer" | "counteroffer":
+            if (
+                clan == "Meadow"
+                or not dispute.peace_offer
+                or not (dispute.peace_offer.startswith(f"{other}:"))
+            ):
+                raise ValueError("Only the recipient can reply to an offer.")
+            dispute.peace_offer = f"{clan}:peace" if action == "counteroffer" else None
+            dispute.peace_terms = request.term
+            dispute.last_diplomacy_tick = village.tick
+            if action == "reject_offer":
+                dispute.tension = min(100, dispute.tension + 5)
+            engine._log("clan_counter", actor, f"{clan} responded to the peace terms.")
+        case "challenge" | "apologize":
+            if request.claim >= len(politics.claims):
+                raise ValueError("Select a claim first.")
+            claim = politics.claims[request.claim]
+            incident = politics.incidents[claim.incident]
+            if action == "apologize":
+                if actor != claim.author or not claim.accused:
+                    raise ValueError("Only the accuser can withdraw an accusation.")
+                if any(
+                    c.derived_from == request.claim and c.wording == "withdrawal"
+                    for c in politics.claims
+                ):
+                    raise ValueError("The accusation was already withdrawn.")
+                publish(engine, actor, claim.incident, None, "withdrawal", request.claim)
+                dispute.tension = max(0, dispute.tension - 10)
+            else:
+                if (
+                    not knows(claim, actor)
+                    or actor not in incident.witnesses
+                    or any(
+                        c.author == actor and c.derived_from == request.claim
+                        for c in politics.claims
+                    )
+                ):
+                    raise ValueError("A challenge requires a heard claim and firsthand evidence.")
+                publish(
+                    engine, actor, claim.incident, incident.responsible, derived_from=request.claim
+                )
+        case "guard" | "escort" | "stand_down":
+            if not dispute.war or clan == "Meadow":
+                raise ValueError("Choose a citizen in a clan at war.")
+            if action != "stand_down" and position(engine, actor) == "opposes":
+                raise ValueError("This citizen opposes participation.")
+            dispute.duties[actor] = "refuse" if action == "stand_down" else action
+            engine._log("clan_duty", actor, f"{engine._name(actor)} chose to {action}.")
+        case "leave":
+            if actor in politics.leaders.values():
+                raise ValueError("A leader must resolve succession before leaving.")
+            del politics.membership[actor]
+            dispute.duties.pop(actor, None)
+            engine._log("clan_leave", actor, f"{engine._name(actor)} left {clan}.")
+        case "contribute" | "supply":
+            if (
+                not dispute.war
+                or (action == "supply" and clan != "Meadow")
+                or (action == "contribute" and position(engine, actor) == "opposes")
+            ):
+                raise ValueError("Supplies must be offered by a willing participant or Meadow.")
+            recipient = (
+                next(name for name in ("Riverside", "Hill") if name != dispute.war.declared_by)
+                if action == "supply"
+                else clan
+            )
+            citizen = village.citizens[actor]
+            reserve = village.rules.daily_food if request.resource == "food" else 0
+            if citizen.count(request.resource) <= reserve:
+                raise ValueError("This citizen has no spare supplies of that resource.")
+            citizen.inventory[request.resource] -= 1
+            if action == "supply":
+                recipient_id = politics.leaders[recipient]
+                inventory = village.citizens[recipient_id].inventory
+                inventory[request.resource] = inventory.get(request.resource, 0) + 1
+            dispute.exhaustion[recipient] = max(0, dispute.exhaustion.get(recipient, 0) - 4)
+            engine._log("clan_supply", actor, f"{recipient} received {request.resource} supplies.")
+        case "repair":
+            if dispute.war or dispute.controller:
+                raise ValueError("Wait until the fighting has ended.")
+            injuries = [
+                cid
+                for cid, until in dispute.injury_until.items()
+                if until > village.tick and politics.membership.get(cid) == clan
+            ]
+            if not injuries:
+                raise ValueError("No injured clan members need supplies.")
+            citizen = village.citizens[actor]
+            if citizen.count("food") <= village.rules.daily_food:
+                raise ValueError("Recovery assistance requires spare food.")
+            citizen.inventory["food"] -= 1
+            dispute.injury_until[injuries[0]] = village.tick
+            engine._log(
+                "clan_recovery",
+                actor,
+                "Recovery supplies helped an injured citizen.",
+                target=injuries[0],
+            )
+        case "nonaggression":
+            if dispute.war or clan == "Meadow" or dispute.nonaggression_until > village.tick:
+                raise ValueError("A nonaggression pact is negotiated in peacetime.")
+            if dispute.nonaggression_offer == clan:
+                raise ValueError("The other side must accept the pact.")
+            if dispute.nonaggression_offer == other:
+                dispute.nonaggression_until = village.tick + 3 * village.rules.ticks_per_day
+                dispute.nonaggression_offer = None
+                record_agreement(engine, "three-day nonaggression")
+            else:
+                dispute.nonaggression_offer = clan
+            engine._log("clan_nonaggression", actor, f"{clan} supported nonaggression.")
+        case _:
+            return False
+    return True
+
+
+def settle_recovery(engine: "VillageEngine") -> None:
+    village = engine.village
+    dispute = village.politics.dispute
+    assert dispute
+    for term in dispute.agreements:
+        if term["fulfilled"] or term["term"] != "compensation":
+            continue
+        payer = village.citizens[term["payer"]]
+        if payer.count("food") <= village.rules.daily_food:
+            continue
+        payer.inventory["food"] -= 1
+        village.citizens[term["recipient"]].inventory["food"] += 1
+        term["fulfilled"] = True
+        engine._log(
+            "clan_repayment",
+            payer.id,
+            "The peace compensation was delivered.",
+            target=term["recipient"],
+        )
+
+
+def duty_site(engine: "VillageEngine", citizen: str) -> str | None:
+    village = engine.village
+    dispute = village.politics.dispute
+    if (
+        not dispute
+        or not dispute.war
+        or dispute.truce_until > village.tick
+        or dispute.injury_until.get(citizen, 0) > village.tick
+    ):
+        return None
+    duty = dispute.duties.get(citizen)
+    if duty == "guard":
+        return dispute.location
+    if duty == "escort":
+        return next((b.id for b in village.buildings.values() if b.kind == "market"), None)
+    return None
+
+
+def trade_suspended(engine: "VillageEngine", first: str, second: str) -> bool:
+    village = engine.village
+    politics = village.politics
+    dispute = politics.dispute
+    return bool(
+        dispute
+        and dispute.war
+        and dispute.truce_until <= village.tick
+        and {politics.membership.get(first), politics.membership.get(second)}
+        == {"Riverside", "Hill"}
+        and not any(
+            duty_site(engine, cid)
+            and politics.dispute.duties[cid] == "escort"
+            and village.distance(first, cid) <= 2
+            and village.distance(second, cid) <= 2
+            for cid in politics.dispute.duties
+            if cid not in (first, second)
+        )
+    )
+
+
+def expire_control(engine: "VillageEngine") -> None:
+    dispute = engine.village.politics.dispute
+    if dispute and dispute.controller and engine.village.tick >= dispute.control_until:
+        engine._log("clan_control_ended", None, "Temporary control of the disputed site ended.")
+        dispute.controller = None
+
+
+def routine_diplomacy(engine: "VillageEngine") -> None:
+    """Allow time for players and model decisions before a leader uses the fallback."""
+    village = engine.village
+    politics = village.politics
+    dispute = politics.dispute
+    assert dispute
+    if village.tick < dispute.last_diplomacy_tick + 2 * village.rules.ticks_per_day:
+        return
+    for clan in ("Riverside", "Hill"):
+        leader = politics.leaders[clan]
+        stance = position(engine, leader)
+        options = diplomacy_options(engine, leader)
+        members = [cid for cid, membership in politics.membership.items() if membership == clan]
+        backed = sum(position(engine, cid) == "supports" for cid in members)
+        wants_war = stance == "supports" and backed > len(members) // 2
+        choice = next(
+            (
+                action
+                for action, allowed in (
+                    ("accept", stance != "supports"),
+                    ("peace", dispute.war is not None and stance == "opposes"),
+                    ("declare", wants_war),
+                    ("reject", wants_war),
+                    ("demand", wants_war and dispute.tension >= 35),
+                )
+                if allowed and action in options
+            ),
+            None,
+        )
+        if choice:
+            apply_diplomacy(engine, leader, choice)
+            return

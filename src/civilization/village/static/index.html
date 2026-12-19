@@ -134,7 +134,50 @@
         <p id="clan-status" class="hint"></p>
         <label>Claim <select id="clan-claim" aria-label="Claim to inspect"></select></label>
         <button data-clan-order="investigate">Investigate</button>
+        <details id="clan-options" hidden>
+          <summary>Governance, duties and treaty terms</summary>
+          <div class="exp-row">
+            <label>Citizen <select id="clan-citizen"></select></label>
+            <label>Resource site <select id="clan-site"></select></label>
+            <label>Decision rule <select id="clan-governance">
+              <option value="leader">Leader</option><option value="vote">Member vote</option>
+              <option value="council">Council</option>
+            </select></label>
+            <label>Peace terms <select id="clan-term">
+              <option>shared access</option><option>compensation</option>
+              <option>restore trade</option>
+            </select></label>
+            <label>Supply <select id="clan-resource">
+              <option>food</option><option>wood</option><option>stone</option>
+            </select></label>
+          </div>
+          <div class="exp-row">
+            <button data-clan-order="site">Dispute resource site</button>
+            <button data-clan-order="leadership">Challenge leadership</button>
+            <button data-clan-order="governance">Set decision rule</button>
+            <button data-clan-order="vote" data-approve="true">Vote for war</button>
+            <button data-clan-order="vote" data-approve="false">Vote against war</button>
+            <button data-clan-order="counteroffer">Counteroffer peace</button>
+            <button data-clan-order="reject_offer">Reject offer</button>
+            <button data-clan-order="nonaggression">Propose or accept nonaggression</button>
+            <button data-clan-order="challenge">Challenge claim</button>
+            <button data-clan-order="apologize">Withdraw accusation</button>
+            <button data-clan-order="guard">Guard site</button>
+            <button data-clan-order="escort">Escort supplies</button>
+            <button data-clan-order="stand_down">Refuse duty</button>
+            <button data-clan-order="contribute">Contribute supply</button>
+            <button data-clan-order="supply">Send neutral aid</button>
+            <button data-clan-order="repair">Help injured citizen</button>
+            <button data-clan-order="leave">Leave clan</button>
+          </div>
+        </details>
         <div id="clan-detail"></div>
+        <details id="clan-perspective">
+          <summary>Investigate from a citizen’s perspective</summary>
+          <p class="hint">Read only the selected citizen’s firsthand observations and accounts.</p>
+          <button id="clan-perspective-open" type="button">Read selected citizen’s account</button>
+          <div id="clan-perspective-report" aria-live="polite"></div>
+        </details>
       </section>
       <section aria-labelledby="feed-title" class="feed-wrap">
         <h2 id="feed-title">Activity</h2>

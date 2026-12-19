@@ -92,6 +92,14 @@ def create_village_app(
             raise HTTPException(422, str(err)) from err
         return {"event": event.model_dump()}
 
+    @app.get("/api/clans/perspective/{citizen_id}")
+    def clan_perspective(citizen_id: str) -> dict:
+        with runner.lock:
+            engine = runner.engine
+            if citizen_id not in engine.village.citizens:
+                raise HTTPException(404, "No such citizen.")
+            return conflict.citizen_view(engine, citizen_id)
+
     @app.post("/api/clans")
     def clans(request: conflict.ClanOrder) -> dict:
         with runner.lock:

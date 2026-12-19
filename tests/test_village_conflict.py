@@ -163,3 +163,93 @@ def test_exhaustion_settles_war_and_preserves_its_history():
     assert dispute.wars[0].reason == "rejected access demand"
     assert dispute.agreements[-1]["term"] == "shared access"
     assert dispute.tension > 0
+
+
+def test_council_vote_and_nonaggression_gate_declaration():
+    engine = default_engine()
+    order(engine, "start")
+    order(engine, "governance", governance="council")
+    order(engine, "nonaggression")
+    order(engine, "nonaggression", "Hill")
+    order(engine, "demand")
+    order(engine, "reject", "Hill")
+    with pytest.raises(ValueError, match="nonaggression"):
+        order(engine, "declare")
+    engine.village.tick = engine.village.politics.dispute.nonaggression_until
+    with pytest.raises(ValueError, match="not approved"):
+        order(engine, "declare")
+    voters = conflict.eligible_voters(engine, "Riverside")
+    order(engine, "vote", citizen=voters[0])
+    with pytest.raises(ValueError, match="already voted"):
+        order(engine, "vote", citizen=voters[0])
+    for voter in voters[1:]:
+        order(engine, "vote", citizen=voter)
+    order(engine, "declare")
+    assert engine.village.politics.dispute.war
+
+
+def test_compensation_is_pending_until_payment_preserves_meals():
+    engine = default_engine()
+    order(engine, "start")
+    order(engine, "demand")
+    order(engine, "reject", "Hill")
+    order(engine, "declare")
+    order(engine, "peace", term="compensation")
+    v = engine.village
+    payer = v.citizens[v.politics.leaders["Hill"]]
+    recipient = v.citizens[v.politics.leaders["Riverside"]]
+    payer.inventory["food"] = v.rules.daily_food
+    received_before = recipient.count("food")
+    order(engine, "accept", "Hill")
+    agreement = v.politics.dispute.agreements[-1]
+    assert agreement["fulfilled"] is False
+    assert not v.politics.dispute.war
+    payer.inventory["food"] += 1
+    conflict.daily(engine)
+    assert agreement["fulfilled"]
+    assert payer.count("food") == v.rules.daily_food
+    assert recipient.count("food") == received_before + 1
+    conflict.daily(engine)
+    assert recipient.count("food") == received_before + 1
+
+
+def test_perspective_does_not_return_unheard_accounts_or_private_intent():
+    engine = default_engine()
+    order(engine, "start")
+    v = engine.village
+    leader = v.politics.leaders["Riverside"]
+    neutral = v.politics.leaders["Meadow"]
+    v.citizens[leader].x, v.citizens[leader].y = 0, 0
+    v.citizens[neutral].x, v.citizens[neutral].y = 10, 9
+    conflict.storm_damage(engine)
+    conflict.publish(engine, leader, 0, "Hill", intent="mislead")
+    with TestClient(create_village_app(lambda _: engine)) as client:
+        distant = client.get(f"/api/clans/perspective/{neutral}").json()
+        speaker = client.get(f"/api/clans/perspective/{leader}").json()
+    assert distant["claims"] == []
+    assert distant["firsthand"] == []
+    assert "intent" not in speaker["claims"][0]
+    assert conflict.observer_view(engine)["claims"][0]["intent"] == "mislead"
+
+
+def test_wartime_trade_needs_an_escort_or_ceasefire():
+    engine = default_engine()
+    order(engine, "start")
+    order(engine, "demand")
+    order(engine, "reject", "Hill")
+    order(engine, "declare")
+    v = engine.village
+    first, second = (v.politics.leaders[clan] for clan in ("Riverside", "Hill"))
+    escort = next(
+        cid for cid, clan in v.politics.membership.items() if clan == "Riverside" and cid != first
+    )
+    for cid in (first, second, escort):
+        v.citizens[cid].x, v.citizens[cid].y = v.buildings["market"].door
+    assert conflict.trade_suspended(engine, first, second)
+    order(engine, "escort", citizen=escort)
+    assert not conflict.trade_suspended(engine, first, second)
+    order(engine, "stand_down", citizen=escort)
+    assert conflict.trade_suspended(engine, first, second)
+    order(engine, "ceasefire")
+    order(engine, "accept", "Hill")
+    assert not conflict.trade_suspended(engine, first, second)
