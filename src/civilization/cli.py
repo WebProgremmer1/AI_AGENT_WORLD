@@ -10,6 +10,7 @@ uv run civilization serve --db runs.sqlite
 
 import argparse
 from collections.abc import Callable
+from pathlib import Path
 
 from civilization.config import load_dotenv
 from civilization.engine import Simulation
@@ -130,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         default="mock",
         help="mock: deterministic rules (free); llm: citizens decide with Claude (uses the API)",
     )
+    village_parser.add_argument("--load", help="start from this save in the saves/ folder")
 
     args = parser.parse_args(argv)
     load_dotenv()
@@ -166,15 +168,26 @@ def main(argv: list[str] | None = None) -> int:
         store = RunStore(args.db) if args.db else None
         uvicorn.run(create_app(store), host=args.host, port=args.port)
     elif args.command == "village":
-        run_village(args.host, args.port, args.ticks, args.policy)
+        run_village(args.host, args.port, args.ticks, args.policy, args.load)
     return 0
 
 
-def run_village(host: str, port: int, ticks: int | None, policy: str = "mock") -> None:
+def run_village(
+    host: str,
+    port: int,
+    ticks: int | None,
+    policy: str = "mock",
+    load: str | None = None,
+    saves_dir: Path = Path("saves"),
+) -> None:
     from civilization.village.factory import build_village
+    from civilization.village.saves import read_save, restore_engine
 
+    save = read_save(saves_dir, load) if load else None
     if ticks is not None:
         engine, budget = build_village(policy, background_decisions=False)
+        if save is not None:
+            restore_engine(engine, save)
         per_day = engine.village.rules.ticks_per_day
         quiet = {"message_delivered", "wait_started"}
         for _ in range(ticks):
@@ -198,5 +211,8 @@ def run_village(host: str, port: int, ticks: int | None, policy: str = "mock") -
 
     from civilization.village.api import create_village_app
 
+    app = create_village_app(lambda: build_village(policy)[0], saves_dir=saves_dir)
+    if save is not None:
+        app.state.runner.load(save)
     print(f"Village running at http://{host}:{port} ({policy} policy)")
-    uvicorn.run(create_village_app(lambda: build_village(policy)[0]), host=host, port=port)
+    uvicorn.run(app, host=host, port=port)

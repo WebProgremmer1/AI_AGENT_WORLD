@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from civilization.village.engine import VillageEngine, default_engine
 from civilization.village.metrics import village_metrics
 from civilization.village.runner import VillageRunner
+from civilization.village.saves import list_saves, read_save, write_save
 
 STATIC_DIR = Path(str(resources.files("civilization.village").joinpath("static")))
 
@@ -22,9 +23,16 @@ class SpeedRequest(BaseModel):
     ticks_per_second: float
 
 
+class SaveRequest(BaseModel):
+    name: str
+
+
 def create_village_app(
-    engine_factory: Callable[[], VillageEngine] = default_engine, speed: float = 4.0
+    engine_factory: Callable[[], VillageEngine] = default_engine,
+    speed: float = 4.0,
+    saves_dir: Path | None = None,
 ) -> FastAPI:
+    saves = Path("saves") if saves_dir is None else saves_dir
     runner = VillageRunner(engine_factory, speed)
 
     @asynccontextmanager
@@ -66,6 +74,29 @@ def create_village_app(
     def metrics() -> dict:
         with runner.lock:
             return village_metrics(runner.engine)
+
+    @app.post("/api/save")
+    def save(request: SaveRequest) -> dict:
+        try:
+            with runner.lock:
+                path = write_save(runner.engine, saves, request.name)
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
+        return {"name": request.name, "path": str(path)}
+
+    @app.get("/api/saves")
+    def saves_() -> dict:
+        return {"saves": list_saves(saves)}
+
+    @app.post("/api/load")
+    def load(request: SaveRequest) -> dict:
+        try:
+            runner.load(read_save(saves, request.name))
+        except FileNotFoundError as err:
+            raise HTTPException(404, str(err)) from err
+        except ValueError as err:
+            raise HTTPException(422, str(err)) from err
+        return status()
 
     @app.post("/api/play")
     def play() -> dict:

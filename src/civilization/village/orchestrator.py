@@ -86,6 +86,25 @@ class TriggeredPolicy:
         self._last = decision
         return decision
 
+    def state(self) -> dict:
+        return {
+            "calls": self.calls,
+            "calls_today": self.calls_today,
+            "routine_decisions": self.routine_decisions,
+            "day": self._day,
+            "prev": self._prev.model_dump(mode="json") if self._prev else None,
+            "last": self._last.model_dump(mode="json") if self._last else None,
+        }
+
+    def load_state(self, data: dict) -> None:
+        self.calls = data.get("calls", 0)
+        self.calls_today = data.get("calls_today", 0)
+        self.routine_decisions = data.get("routine_decisions", 0)
+        self._day = data.get("day", -1)
+        prev, last = data.get("prev"), data.get("last")
+        self._prev = Observation.model_validate(prev) if prev else None
+        self._last = Decision.model_validate(last) if last else None
+
     def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
         """End-of-day reflection by the inner policy, if it has one (one model call)."""
         reflect = getattr(self.inner, "reflect", None)

@@ -51,6 +51,21 @@ class VillageRunner:
             self.engine.close()
             self.engine = self.engine_factory()
 
+    def load(self, data: dict) -> None:
+        """Pause and replace the engine with one restored from a save. Raises ValueError."""
+        from civilization.village.saves import restore_engine
+
+        self.pause()
+        with self.lock:
+            fresh = self.engine_factory()
+            try:
+                restore_engine(fresh, data)
+            except Exception:
+                fresh.close()
+                raise
+            self.engine.close()
+            self.engine = fresh
+
     def close(self) -> None:
         self.playing = False
         self._stop.set()

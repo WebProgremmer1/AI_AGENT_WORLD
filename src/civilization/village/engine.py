@@ -16,6 +16,7 @@ moment it arrives (or discarded if it took too long).
 
 import math
 from concurrent.futures import Executor, Future
+from typing import TYPE_CHECKING
 
 from civilization.village.actions import (
     AcceptTrade,
@@ -49,19 +50,29 @@ from civilization.village.world_events import (
     wood_capacity,
 )
 
+if TYPE_CHECKING:
+    from civilization.llm.budget import CallBudget
+
 NEARBY_TILES = 3
 CONVERSATION_LENGTH = 10
 
 
 class VillageEngine:
     def __init__(
-        self, village: Village, policies: dict[str, Policy], executor: Executor | None = None
+        self,
+        village: Village,
+        policies: dict[str, Policy],
+        executor: Executor | None = None,
+        policy_mode: str = "mock",
+        budget: "CallBudget | None" = None,
     ) -> None:
         if set(policies) != set(village.citizens):
             raise ValueError("need exactly one policy per citizen")
         self.village = village
         self.policies = policies
         self.executor = executor
+        self.policy_mode = policy_mode  # recorded in saves, so policy state restores safely
+        self.budget = budget
         self.events: list[Event] = []
         self._next_id = 1
         self._walls = village.walls()
@@ -182,6 +193,15 @@ class VillageEngine:
     def model_calls(self) -> int:
         """Decisions sent to a real policy (e.g. the LLM) rather than routine continuations."""
         return sum(getattr(p, "calls", 0) for p in self.policies.values())
+
+    def discard_pending(self) -> None:
+        """Forget decisions and reflections still in flight (e.g. before loading a save)."""
+        for future, _ in self._pending.values():
+            future.cancel()
+        for future in self._reflections.values():
+            future.cancel()
+        self._pending.clear()
+        self._reflections.clear()
 
     def close(self) -> None:
         if self.executor is not None:

@@ -24,6 +24,15 @@ class CallBudget:
         with self._lock:
             self.usage = self.usage + usage
 
+    def state(self) -> dict:
+        return {"calls": self.calls, "usage": self.usage.model_dump()}
+
+    def load_state(self, data: dict) -> None:
+        with self._lock:
+            self.calls = int(data.get("calls", 0))
+            if "usage" in data:
+                self.usage = Usage.model_validate(data["usage"])
+
     @property
     def exhausted(self) -> bool:
         return self.max_calls is not None and self.calls >= self.max_calls

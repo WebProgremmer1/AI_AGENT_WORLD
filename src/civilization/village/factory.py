@@ -40,4 +40,4 @@ def build_village(
         if background_decisions
         else None
     )
-    return VillageEngine(village, policies, executor), budget
+    return VillageEngine(village, policies, executor, policy_mode="llm", budget=budget), budget
