@@ -36,7 +36,7 @@ from civilization.village.actions import (
 )
 from civilization.village.events import Event
 from civilization.village.memory import BeliefDraft, MemoryBook, ReflectionContext
-from civilization.village.model import WORKPLACE, Citizen, Items, Message, TradeOffer, Village
+from civilization.village.model import Citizen, Items, Message, TradeOffer, Village
 from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
 from civilization.village.policy import Policy
@@ -169,6 +169,7 @@ class VillageEngine:
             nearby=[o.id for o in others if o.distance <= NEARBY_TILES],
             visible_stock=stock,
             rules=v.rules.model_copy(),
+            jobs={n: j.model_copy(deep=True) for n, j in v.jobs.items()},
             relationships={
                 other: rel.model_copy(update={"history": rel.history[-3:]}, deep=True)
                 for other, rel in self.relationships.toward(cid).items()
@@ -520,7 +521,7 @@ class VillageEngine:
                 return f"already at {place.name}"
             return None
         if isinstance(action, Work):
-            site = v.buildings[WORKPLACE[c.occupation]]
+            site = v.buildings[v.job_of(c.id).workplace]
             if c.tile != site.door:
                 return f"must be at the {site.name} to work as a {c.occupation}"
             if c.needs.energy < r.min_work_energy:
@@ -643,8 +644,8 @@ class VillageEngine:
                 summary=why,
             )
         elif isinstance(action, Work):
-            site = v.buildings[WORKPLACE[c.occupation]]
-            tool_helps = c.occupation in ("farmer", "lumberjack")
+            site = v.buildings[v.job_of(c.id).workplace]
+            tool_helps = v.job_of(c.id).tool_helps
             if action.use_tool and tool_helps and c.equipped_tool_uses == 0 and c.count("tools"):
                 c.inventory["tools"] -= 1
                 c.equipped_tool_uses = r.tool_uses
@@ -803,29 +804,26 @@ class VillageEngine:
                 "work_failed", c.id, f"{c.name}'s work produced nothing: {missing}.", success=False
             )
             return
-        using_tool = c.activity.use_tool and c.equipped_tool_uses > 0
+        job = v.job_of(c.id)
+        using_tool = c.activity.use_tool and c.equipped_tool_uses > 0 and job.tool_helps
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
-        conditions = 1.0
-        if c.occupation == "farmer":
-            conditions = food_multiplier(v.environment)
-            amount = self._yield(r.farm_yield + bonus, hungry, conditions)
-            c.inventory["food"] += amount
-            delta = {"food": amount}
-        elif c.occupation == "lumberjack":
-            amount = min(self._yield(r.wood_yield + bonus, hungry), v.woodlot_stock)
+        conditions = food_multiplier(v.environment) if job.product == "food" else 1.0
+        amount = self._yield(job.amount + bonus, hungry and job.hunger_halves, conditions)
+        if job.draws_from_forest:
+            amount = min(amount, v.woodlot_stock)
             v.woodlot_stock -= amount
-            c.inventory["wood"] += amount
-            delta = {"wood": amount}
-        else:  # toolmaker: a tool is discrete, so hunger doesn't halve it
-            c.inventory["wood"] -= r.tool_wood_cost
-            c.inventory["tools"] += 1
-            delta = {"wood": -r.tool_wood_cost, "tools": 1}
+        delta: dict[str, int] = {}
+        for item, n in job.inputs.items():
+            c.inventory[item] -= n
+            delta[item] = -n
+        c.inventory[job.product] += amount
+        delta[job.product] = delta.get(job.product, 0) + amount
         c.needs.energy = max(0, c.needs.energy - r.work_energy_cost)
         made = ", ".join(f"{n:+d} {item}" for item, n in delta.items())
         note = " (tool used)" if using_tool else ""
-        note += " (hungry: output halved)" if hungry and c.occupation != "toolmaker" else ""
-        if c.occupation == "farmer" and conditions != 1.0:
+        note += " (hungry: output halved)" if hungry and job.hunger_halves else ""
+        if job.product == "food" and conditions != 1.0:
             note += f" (conditions: output x{conditions:g})"
         self._log("work_completed", c.id, f"{c.name} finished work: {made}{note}.", **delta)
         if using_tool:
@@ -836,10 +834,14 @@ class VillageEngine:
     # --- helpers ----------------------------------------------------------------
 
     def _missing_inputs(self, c: Citizen) -> str | None:
-        r = self.village.rules
-        if c.occupation == "toolmaker" and c.count("wood") < r.tool_wood_cost:
-            return f"needs {r.tool_wood_cost} wood to make a tool (has {c.count('wood')})"
-        if c.occupation == "lumberjack" and self.village.woodlot_stock <= 0:
+        job = self.village.job_of(c.id)
+        if any(c.count(item) < n for item, n in job.inputs.items()):
+            have = Items(**{item: c.count(item) for item in job.inputs})
+            return (
+                f"needs {Items(**job.inputs).describe()} to work as a {c.occupation} "
+                f"(has {have.describe()})"
+            )
+        if job.draws_from_forest and self.village.woodlot_stock <= 0:
             return "the forest has no wood left"
         return None
 

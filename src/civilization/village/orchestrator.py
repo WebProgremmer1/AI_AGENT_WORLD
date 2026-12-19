@@ -9,9 +9,20 @@ cost; once it's used up the citizen continues its routine or waits.
 
 from civilization.village.actions import Decision, Wait, Work
 from civilization.village.memory import BeliefDraft, ReflectionContext
-from civilization.village.model import WORKPLACE
 from civilization.village.observation import Observation
 from civilization.village.policy import Policy
+
+
+def routine_decision(last: Decision | None, obs: Observation) -> Decision | None:
+    """Keep doing the same work, if that's still possible."""
+    if last is None or not isinstance(last.action, Work):
+        return None
+    me = obs.me
+    if obs.location != obs.jobs[me.occupation].workplace or (
+        me.needs.energy < obs.rules.min_work_energy
+    ):
+        return None
+    return Decision(action=Work(use_tool=last.action.use_tool), summary="(continuing my work)")
 
 
 def triggers(prev: Observation | None, last: Decision | None, obs: Observation) -> list[str]:
@@ -114,11 +125,4 @@ class TriggeredPolicy:
         return reflect(ctx)
 
     def _routine(self, obs: Observation) -> Decision | None:
-        """Keep doing the same work, if that's still possible."""
-        last = self._last
-        if last is None or not isinstance(last.action, Work):
-            return None
-        me = obs.me
-        if obs.location != WORKPLACE[me.occupation] or me.needs.energy < obs.rules.min_work_energy:
-            return None
-        return Decision(action=Work(use_tool=last.action.use_tool), summary="(continuing my work)")
+        return routine_decision(self._last, obs)

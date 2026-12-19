@@ -11,9 +11,6 @@ from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
 ITEMS: tuple[str, ...] = ("food", "wood", "tools")
-Occupation = Literal["farmer", "lumberjack", "toolmaker"]
-WORKPLACE: dict[str, str] = {"farmer": "farm", "lumberjack": "forest", "toolmaker": "workshop"}
-PRODUCT: dict[str, str] = {"farmer": "food", "lumberjack": "wood", "toolmaker": "tools"}
 
 
 class Rules(BaseModel):
@@ -46,6 +43,39 @@ class Rules(BaseModel):
     gift_affinity: int = 10  # the recipient's affinity toward the giver
     trade_trust: int = 3  # both sides of a completed trade
     own_product_respect: int = 2  # toward a partner who traded goods of their own making
+
+
+class Job(BaseModel):
+    """What one kind of work does. Jobs live in the village file (spec M4)."""
+
+    workplace: str  # building id
+    product: str  # one of ITEMS
+    amount: int = Field(ge=1)  # base output per work action
+    inputs: dict[str, int] = {}  # consumed per work action
+    tool_helps: bool = False
+    hunger_halves: bool = True
+    draws_from_forest: bool = False  # output capped by and taken from woodlot_stock
+
+
+def default_jobs(rules: Rules) -> dict[str, Job]:
+    """The original three jobs, used when a village file defines none."""
+    return {
+        "farmer": Job(workplace="farm", product="food", amount=rules.farm_yield, tool_helps=True),
+        "lumberjack": Job(
+            workplace="forest",
+            product="wood",
+            amount=rules.wood_yield,
+            tool_helps=True,
+            draws_from_forest=True,
+        ),
+        "toolmaker": Job(
+            workplace="workshop",
+            product="tools",
+            amount=1,
+            inputs={"wood": rules.tool_wood_cost},
+            hunger_halves=False,
+        ),
+    }
 
 
 class Items(BaseModel):
@@ -147,7 +177,7 @@ class Activity(BaseModel):
 class Citizen(BaseModel):
     id: str
     name: str
-    occupation: Occupation
+    occupation: str
     home: str
     color: str
     personality: str
@@ -197,9 +227,22 @@ class Village(BaseModel):
     next_offer_id: int = 1
     environment: list[EnvironmentEvent] = []  # scheduled, active and ended events
     next_env_id: int = 1
+    jobs: dict[str, Job] = {}  # empty means the default jobs (also for saves from before jobs)
 
     @model_validator(mode="after")
     def _check(self) -> "Village":
+        if not self.jobs:
+            self.jobs = default_jobs(self.rules)
+        for name, job in self.jobs.items():
+            if job.workplace not in self.buildings:
+                raise ValueError(f"job {name}: unknown workplace {job.workplace!r}")
+            if job.product not in ITEMS:
+                raise ValueError(f"job {name}: unknown product {job.product!r}")
+            for item, n in job.inputs.items():
+                if item not in ITEMS:
+                    raise ValueError(f"job {name}: unknown input item {item!r}")
+                if n < 1:
+                    raise ValueError(f"job {name}: input {item} must be positive, got {n}")
         for b in self.buildings.values():
             if b.door not in b.tiles():
                 raise ValueError(f"{b.id}: door {b.door} is outside the building")
@@ -208,6 +251,10 @@ class Village(BaseModel):
         for c in self.citizens.values():
             if c.home not in self.buildings:
                 raise ValueError(f"{c.id}: unknown home {c.home}")
+            if c.occupation not in self.jobs:
+                raise ValueError(
+                    f"{c.id}: unknown job {c.occupation!r} (jobs: {sorted(self.jobs)})"
+                )
             if not self.walkable(c.tile):
                 raise ValueError(f"{c.id}: standing on a blocked tile {c.tile}")
         return self
@@ -232,6 +279,9 @@ class Village(BaseModel):
     def distance(self, a: str, b: str) -> int:
         ca, cb = self.citizens[a], self.citizens[b]
         return abs(ca.x - cb.x) + abs(ca.y - cb.y)
+
+    def job_of(self, cid: str) -> Job:
+        return self.jobs[self.citizens[cid].occupation]
 
     def building_at(self, tile: Tile) -> Building | None:
         """The building whose door is on this tile (where work, rest and meetings happen)."""
@@ -278,5 +328,6 @@ def load_village(source: str | Path | None = None) -> Village:
         buildings=buildings,
         obstacles=[Obstacle(**o) for o in data.get("obstacles", [])],
         citizens=citizens,
+        jobs={name: Job(**j) for name, j in data.get("jobs", {}).items()},
         woodlot_stock=rules.woodlot_capacity,
     )

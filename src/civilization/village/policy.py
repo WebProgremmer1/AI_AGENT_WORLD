@@ -28,7 +28,7 @@ from civilization.village.actions import (
     Work,
 )
 from civilization.village.memory import BeliefDraft, ReflectionContext
-from civilization.village.model import WORKPLACE, Items
+from civilization.village.model import Items
 from civilization.village.observation import Observation, PublicCitizen
 from civilization.village.reflection import mock_reflect
 
@@ -81,11 +81,12 @@ class RoutinePolicy:
             return Decision(action=Rest(duration=ticks), summary="Resting until I'm fresh.")
         if trade := self._seek_trade(obs):
             return trade
-        if me.occupation == "toolmaker" and me.count("wood") < rules.tool_wood_cost:
-            return self._idle(obs, "I have no wood to make tools.")
-        if me.occupation == "lumberjack" and self.forest_empty_on_day == obs.day:
+        job = obs.jobs[me.occupation]
+        if job.inputs.get("wood", 0) > me.count("wood"):
+            return self._idle(obs, f"I have no wood to make {job.product}.")
+        if job.draws_from_forest and self.forest_empty_on_day == obs.day:
             return self._idle(obs, "The forest is empty; waiting for it to regrow.")
-        work_site = WORKPLACE[me.occupation]
+        work_site = job.workplace
         if obs.location != work_site:
             return Decision(action=MoveTo(destination_id=work_site), summary="Heading to work.")
         return Decision(action=Work(), summary="Working.")
@@ -122,7 +123,7 @@ class RoutinePolicy:
         counter for less when giving what's asked would leave me short."""
         me = obs.me
         for offer in obs.offers_for_me:
-            reserve = 2 if me.occupation == "farmer" else 0
+            reserve = 2 if obs.jobs[me.occupation].product == "food" else 0
             affordable = all(
                 me.count(item) - (reserve if item == "food" else 0) >= n
                 for item, n in offer.requests.nonzero().items()
@@ -149,8 +150,8 @@ class RoutinePolicy:
         want = self._want(obs)
         if want is None:
             return None
-        partner_job, gives, requests = want
-        partner = next((p for p in obs.citizens if p.occupation == partner_job), None)
+        item, gives, requests = want
+        partner = next((p for p in obs.citizens if obs.jobs[p.occupation].product == item), None)
         if partner is None:
             return None
         pending = [o for o in obs.my_offers if o.recipient == partner.id]
@@ -177,27 +178,30 @@ class RoutinePolicy:
 
     @staticmethod
     def _want(obs: Observation) -> tuple[str, Items, Items] | None:
-        me, rules = obs.me, obs.rules
-        if me.occupation != "farmer" and me.count("food") <= 1:
-            if me.occupation == "lumberjack" and me.count("wood") >= 3:
-                return "farmer", Items(wood=3), Items(food=3)
+        """The item I'm short of, what I'd give, and what I'd ask for."""
+        me = obs.me
+        job = obs.jobs[me.occupation]
+        if job.product != "food" and me.count("food") <= 1:
+            if job.product == "wood" and me.count("wood") >= 3:
+                return "food", Items(wood=3), Items(food=3)
             if me.count("tools") >= 1:
-                return "farmer", Items(tools=1), Items(food=3)
-        if me.occupation == "toolmaker" and me.count("wood") < rules.tool_wood_cost:
+                return "food", Items(tools=1), Items(food=3)
+        if job.inputs.get("wood", 0) > me.count("wood"):
             if me.count("tools") >= 1:
-                return "lumberjack", Items(tools=1), Items(wood=4)
-        if me.occupation == "farmer" and me.count("tools") == 0 and me.equipped_tool_uses == 0:
+                return "wood", Items(tools=1), Items(wood=4)
+        if job.product == "food" and me.count("tools") == 0 and me.equipped_tool_uses == 0:
             if me.count("food") >= 8:
-                return "toolmaker", Items(food=3), Items(tools=1)
+                return "tools", Items(food=3), Items(tools=1)
         return None
 
     @staticmethod
     def _scarce(obs: Observation, requests: Items) -> tuple[str, int] | None:
         """The first requested item that would leave me below my reserve, and a halved ask."""
-        me, rules = obs.me, obs.rules
+        me = obs.me
+        job = obs.jobs[me.occupation]
         reserve = {
-            "food": 6 if me.occupation == "farmer" else 1,
-            "wood": rules.tool_wood_cost if me.occupation == "toolmaker" else 0,
+            "food": 6 if job.product == "food" else 1,
+            "wood": job.inputs.get("wood", 0),
             "tools": 0,
         }
         for item, n in requests.nonzero().items():

@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from civilization.village.events import Event
-from civilization.village.model import PRODUCT, Items, Village
+from civilization.village.model import Items, Village
 
 Dimension = Literal["trust", "affinity", "respect"]
 LIMIT = 100
@@ -88,7 +88,7 @@ class RelationshipBook(BaseModel):
                     planned.append(
                         (me, them, "trust", r.trade_trust, f"{name} completed a trade with me")
                     )
-                    product = PRODUCT[village.citizens[them].occupation]
+                    product = village.job_of(them).product
                     if getattr(they_gave, product) > 0:
                         planned.append(
                             (

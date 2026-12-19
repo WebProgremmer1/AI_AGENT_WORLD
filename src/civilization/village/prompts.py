@@ -6,15 +6,19 @@ observation: no other citizen's inventory, goals or private messages.
 """
 
 from civilization.village.memory import ReflectionContext
-from civilization.village.model import Items
+from civilization.village.model import Items, Job, Rules
 from civilization.village.observation import Observation
 
-JOB = {
-    "farmer": "work at the farm: +3 food per job (+2 more with a tool)",
-    "lumberjack": "work in the forest: +3 wood per job (+2 more with a tool), "
-    "limited by the wood left in the forest",
-    "toolmaker": "work at the workshop: turns 2 wood into 1 tool",
-}
+
+def job_line(job: Job, place_name: str, rules: Rules) -> str:
+    """One sentence describing what a job does, built from the job itself."""
+    tool = f" (+{rules.tool_bonus} more with a tool)" if job.tool_helps else ""
+    if job.inputs:
+        used = Items(**job.inputs).describe()
+        made = Items(**{job.product: job.amount}).describe()
+        return f"work at the {place_name}: turns {used} into {made}"
+    limit = ", limited by the wood left in the forest" if job.draws_from_forest else ""
+    return f"work at the {place_name}: +{job.amount} {job.product} per job{tool}{limit}"
 
 
 def system_prompt(obs: Observation) -> str:
@@ -22,6 +26,11 @@ def system_prompt(obs: Observation) -> str:
     t = me.traits
     places = "\n".join(f"- {p.id}: {p.name}" for p in obs.places.values())
     people = "\n".join(f"- {p.id}: {p.name}, {p.occupation}" for p in obs.citizens)
+    job = obs.jobs[me.occupation]
+    my_job = job_line(job, obs.places[job.workplace].name, r)
+    tool_jobs = " and ".join(
+        obs.places[j.workplace].name.lower() + " work" for j in obs.jobs.values() if j.tool_helps
+    )
     return f"""You are {me.name}, a citizen of a small autonomous village. \
 You are a {me.occupation}.
 Personality: {me.personality}. Tendencies on a 0-1 scale: generosity {t.generosity}, \
@@ -31,10 +40,10 @@ what you must do.
 Your life goal: {me.long_term_goal}
 
 How the village works:
-- Your job: {JOB[me.occupation]}. Work takes {r.work_ticks} ticks, costs \
+- Your job: {my_job}. Work takes {r.work_ticks} ticks, costs \
 {r.work_energy_cost} energy and needs at least {r.min_work_energy} energy. Only you can do \
 your job, and only at your workplace.
-- A tool gives +{r.tool_bonus} output to farm and forest work and lasts {r.tool_uses} jobs.
+- A tool gives +{r.tool_bonus} output to {tool_jobs} and lasts {r.tool_uses} jobs.
 - Everyone eats {r.daily_food} food automatically at the end of each day \
 ({r.ticks_per_day} ticks). With no food, hunger rises by {r.hunger_step}. At hunger \
 {r.hungry_at} or more, your work output is halved. Eating extra food lowers hunger by \

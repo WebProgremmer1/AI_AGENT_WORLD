@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from civilization.village.events import Event
 from civilization.village.memory import Recall
-from civilization.village.model import Citizen, Message, Rules, Tile, TradeOffer
+from civilization.village.model import Citizen, Job, Message, Rules, Tile, TradeOffer
 from civilization.village.relationships import Relationship
 from civilization.village.world_events import EnvironmentEvent
 
@@ -38,6 +38,7 @@ class Observation(BaseModel):
     nearby: list[str]  # citizens within a few tiles
     visible_stock: dict[str, int]  # resource stock I can see from where I stand
     rules: Rules
+    jobs: dict[str, Job] = {}  # every job in the village, by name
     recent_results: list[Event]
     citizens: list[PublicCitizen] = []
     new_messages: list[Message] = []  # arrived since my last decision
