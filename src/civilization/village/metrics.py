@@ -4,19 +4,82 @@ Everything here is derived from recorded state: the offers, the event log and th
 relationship history. No universal "wealth" number: each resource is shown separately.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from typing import TYPE_CHECKING, get_args
+from weakref import WeakKeyDictionary
 
 from civilization.village.model import ITEMS, RESOURCES, Contract, OfferStatus
 
 if TYPE_CHECKING:
     from civilization.village.engine import VillageEngine
+    from civilization.village.events import Event
 
 RECENT_CHANGES = 50
 # The page fetches metrics on every tick, so finished agreements are capped: a long run
 # would otherwise resend thousands of them several times a second. Open ones are always sent.
 RECENT_AGREEMENTS = 50
 OPEN_AGREEMENTS = ("pending", "active")
+
+
+CHRONICLE_LENGTH = 25
+CHRONICLE_TYPES = {
+    "trade_accepted",
+    "contract_kept",
+    "contract_broken",
+    "environment_started",
+    "arrived_in_village",
+    "workshop_repaired",
+    "trained",
+    "ballot_result",
+    "sharing_custom",
+    "shelter_built",
+    "gift_given",
+}
+
+
+class EventTally:
+    """Running totals over the append-only event log, so each metrics request reads only
+    the events added since the last one instead of the whole history."""
+
+    def __init__(self) -> None:
+        self.log: list[Event] | None = None
+        self.seen = 0
+        self.gifts: list[dict] = []
+        self.hungry: Counter[str] = Counter()
+        self.pantry_meals = 0
+        self.chronicle: deque[dict] = deque(maxlen=CHRONICLE_LENGTH)
+
+    def update(self, events: "list[Event]") -> "EventTally":
+        # A loaded save replaces the log, so start again from a different or shorter one.
+        if events is not self.log or len(events) < self.seen:
+            self.__init__()
+            self.log = events
+        for e in events[self.seen :]:
+            if e.type == "gift_given":
+                self.gifts.append(
+                    {
+                        "giver": e.actor,
+                        "receiver": e.target,
+                        "items": {k: n for k, n in e.data.items() if k in RESOURCES},
+                        "tick": e.tick,
+                        "event_id": e.id,
+                    }
+                )
+            elif e.type == "went_hungry":
+                self.hungry[e.actor] += 1
+            elif e.type == "pantry_meal":
+                self.pantry_meals += 1
+            if e.type in CHRONICLE_TYPES:
+                self.chronicle.append({"tick": e.tick, "id": e.id, "text": e.message})
+        self.seen = len(events)
+        return self
+
+
+_tallies: "WeakKeyDictionary[VillageEngine, EventTally]" = WeakKeyDictionary()
+
+
+def event_tally(engine: "VillageEngine") -> EventTally:
+    return _tallies.setdefault(engine, EventTally()).update(engine.events)
 
 
 def agreement_ledger(contracts: dict[str, Contract]) -> list[dict]:
@@ -70,21 +133,8 @@ def village_metrics(engine: "VillageEngine") -> dict:
     if mixed:
         exchanges.append({"pair": "mixed", "count": mixed})
 
-    gifts = [
-        {
-            "giver": e.actor,
-            "receiver": e.target,
-            "items": {k: n for k, n in e.data.items() if k in RESOURCES},
-            "tick": e.tick,
-            "event_id": e.id,
-        }
-        for e in engine.events
-        if e.type == "gift_given"
-    ]
-    hungry = {cid: 0 for cid in sorted(v.citizens)}
-    for e in engine.events:
-        if e.type == "went_hungry" and e.actor in hungry:
-            hungry[e.actor] += 1
+    tally = event_tally(engine)
+    hungry = {cid: tally.hungry[cid] for cid in sorted(v.citizens)}
 
     by_job = {}
     for cid, c in v.citizens.items():
@@ -104,24 +154,7 @@ def village_metrics(engine: "VillageEngine") -> dict:
     return {
         "by_job": by_job,
         "proposed": len(v.offers),
-        "chronicle": [
-            {"tick": e.tick, "id": e.id, "text": e.message}
-            for e in engine.events
-            if e.type
-            in {
-                "trade_accepted",
-                "contract_kept",
-                "contract_broken",
-                "environment_started",
-                "arrived_in_village",
-                "workshop_repaired",
-                "trained",
-                "ballot_result",
-                "sharing_custom",
-                "shelter_built",
-                "gift_given",
-            }
-        ][-25:],
+        "chronicle": list(tally.chronicle),
         "network": [
             {
                 "source": key.split("->")[0],
@@ -137,8 +170,8 @@ def village_metrics(engine: "VillageEngine") -> dict:
         "agreements_by_status": agreement_counts,
         "offers_by_status": by_status,
         "exchanges": exchanges,
-        "gifts": gifts,
-        "pantry_meals": sum(e.type == "pantry_meal" for e in engine.events),
+        "gifts": list(tally.gifts),
+        "pantry_meals": tally.pantry_meals,
         "hungry_days": hungry,
         "stocks": {cid: dict(c.inventory) for cid, c in sorted(v.citizens.items())},
         "totals": {

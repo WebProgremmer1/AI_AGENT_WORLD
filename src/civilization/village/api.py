@@ -1,6 +1,7 @@
 """HTTP API and static page for the 2D village. Every control is an observer function:
 there is no endpoint to move a citizen, change an inventory or give an order (spec §4)."""
 
+from bisect import bisect_right
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from importlib import resources
@@ -69,8 +70,10 @@ def create_village_app(
     @app.get("/api/events")
     def events(since: int = 0, limit: int = Query(200, ge=1, le=1000)) -> dict:
         with runner.lock:
-            new = [e.model_dump() for e in runner.engine.events if e.id > since][-limit:]
-            last = runner.engine.events[-1].id if runner.engine.events else 0
+            log = runner.engine.events  # ids only increase, so find the cursor by bisection
+            start = max(bisect_right(log, since, key=lambda e: e.id), len(log) - limit)
+            new = [e.model_dump() for e in log[start:]]
+            last = log[-1].id if log else 0
         return {"events": new, "last_id": last}
 
     @app.get("/api/metrics")
