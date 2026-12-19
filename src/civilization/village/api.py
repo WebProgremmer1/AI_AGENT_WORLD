@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from civilization.village.engine import VillageEngine, default_engine
+from civilization.village.metrics import village_metrics
 from civilization.village.runner import VillageRunner
 
 STATIC_DIR = Path(str(resources.files("civilization.village").joinpath("static")))
@@ -60,6 +61,11 @@ def create_village_app(
             new = [e.model_dump() for e in runner.engine.events if e.id > since][-limit:]
             last = runner.engine.events[-1].id if runner.engine.events else 0
         return {"events": new, "last_id": last}
+
+    @app.get("/api/metrics")
+    def metrics() -> dict:
+        with runner.lock:
+            return village_metrics(runner.engine)
 
     @app.post("/api/play")
     def play() -> dict:

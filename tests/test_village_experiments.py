@@ -216,3 +216,84 @@ def test_mock_village_survives_a_mild_drought():
     assert during, "trade continues during and after the drought"
     assert all(c.needs.hunger < 100 for c in engine.village.citizens.values())
     assert any(ev.data.get("food") == 1 for ev in events_of(engine, "work_completed"))
+
+
+# --- metrics --------------------------------------------------------------------
+
+from fastapi.testclient import TestClient  # noqa: E402
+from test_village_relationships import traded  # noqa: E402
+
+from civilization.village.api import create_village_app  # noqa: E402
+from civilization.village.metrics import village_metrics  # noqa: E402
+from civilization.village.model import TradeOffer  # noqa: E402
+
+
+def test_metrics_count_offers_and_realised_ratios():
+    e = traded()  # Arthur gave 1 wood for 2 of Emma's food
+    for n, status in enumerate(["rejected", "expired"], start=10):
+        e.village.offers[f"offer-{n}"] = TradeOffer(
+            id=f"offer-{n}",
+            proposer="arthur",
+            recipient="oliver",
+            gives=Items(wood=2),
+            requests=Items(tools=1),
+            status=status,
+            created_tick=0,
+            visible_from=1,
+            expires_at=40,
+        )
+    m = village_metrics(e)
+    assert m["offers_by_status"] == {
+        "pending": 0,
+        "accepted": 1,
+        "rejected": 1,
+        "countered": 0,
+        "cancelled": 0,
+        "expired": 1,
+    }
+    assert m["exchanges"] == [
+        {
+            "pair": "food/wood",
+            "food": 2,
+            "wood": 1,
+            "ratio": 0.5,
+            "unit": "wood per food",
+            "count": 1,
+        }
+    ]
+    assert m["totals"] == {
+        item: sum(c.count(item) for c in e.village.citizens.values())
+        for item in ("food", "wood", "tools")
+    }
+    assert m["stocks"]["emma"]["wood"] == e.village.citizens["emma"].count("wood")
+    changes = m["relationship_changes"]
+    assert {(c["source"], c["target"], c["dimension"]) for c in changes} >= {
+        ("emma", "arthur", "trust"),
+        ("arthur", "emma", "trust"),
+    }
+    assert all(c["event_id"] for c in changes)
+
+
+def test_metrics_count_gifts_and_hungry_days():
+    e = engine_with()
+    e.village.citizens["oliver"].inventory["food"] = 0
+    e.run(e.village.rules.ticks_per_day)
+    m = village_metrics(e)
+    assert m["hungry_days"]["oliver"] == 1
+    assert m["hungry_days"]["emma"] == 0
+    assert m["gifts"] == []
+
+
+def test_metrics_endpoint():
+    with TestClient(create_village_app()) as client:
+        client.post("/api/step", params={"ticks": 5})
+        body = client.get("/api/metrics").json()
+    assert set(body) >= {
+        "offers_by_status",
+        "exchanges",
+        "gifts",
+        "hungry_days",
+        "stocks",
+        "totals",
+        "relationship_changes",
+    }
