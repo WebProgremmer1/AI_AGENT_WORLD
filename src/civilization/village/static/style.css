@@ -198,3 +198,14 @@ button.quiet { border-color: transparent; text-decoration: underline; background
 .distribution { background: var(--lichen-deep); border-radius: 4px; height: 16px; display: flex; overflow: hidden; margin: 4px 0 9px; }
 .metrics-grid { grid-template-columns: repeat(auto-fit,minmax(min(280px,100%),1fr)); }
 #metrics { margin-bottom: 18px; }
+
+body { background:#e8e9da; color:#283d33; }
+.layout { max-width:1640px; gap:18px; }
+.clock { background:#213e35; color:#fff4d5; padding:18px 22px; border-radius:14px; }
+.clock p,.clock label,.clock .facts { color:#dbe5cb; }
+.map-frame { position:relative; overflow:hidden; border-radius:14px; background:#bdd9d3; }
+#world { display:block; width:100%; height:clamp(310px,61vh,780px); cursor:pointer; }
+.camera-bar { position:absolute; bottom:12px; left:12px; display:flex; flex-wrap:wrap; gap:3px; background:#213e35ed; padding:5px; border-radius:10px; }
+.camera-bar button { background:transparent; color:#fff2d6; border:0; padding:5px 9px; }
+.camera-bar button:hover,.camera-bar button:focus-visible { background:#517360; }
+[hidden],#world[hidden] { display:none!important; }

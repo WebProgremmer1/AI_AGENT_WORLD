@@ -267,8 +267,21 @@ function drawDaylight(snap) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
+let worldView;
+try {
+  worldView = createVillageView($("world"), select);
+  canvas.hidden = true;
+  document.querySelectorAll("[data-camera]").forEach(b => b.onclick = () => worldView.command(b.dataset.camera));
+} catch (error) {
+  $("world").hidden = true;
+  document.querySelector(".camera-bar").hidden = true;
+  console.warn("3D renderer unavailable", error);
+}
+
 function render(now) {
-  if (state.snap) {
+  if (state.snap && worldView) {
+    worldView.draw(state.snap,citizenPositions(now),state.selected,now);
+  } else if (state.snap) {
     drawGround(state.snap);
     drawBuildings(state.snap);
     drawDaylight(state.snap);

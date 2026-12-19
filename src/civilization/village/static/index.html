@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Village observer</title>
+  <title>Village • Field Atlas</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -30,7 +30,7 @@
           <button id="reset" type="button" class="quiet">Start over</button>
         </div>
       </header>
-      <div class="map-frame">
+      <div class="map-frame"><canvas id="world" aria-label="Interactive three-dimensional village"></canvas><div class="camera-bar" aria-label="Camera controls"><button type="button" data-camera="left" aria-label="Rotate left">Rotate left</button><button type="button" data-camera="right" aria-label="Rotate right">Rotate right</button><button type="button" data-camera="out" aria-label="−">−</button><button type="button" data-camera="in" aria-label="+">+</button><button type="button" data-camera="follow" aria-label="Follow">Follow</button><button type="button" data-camera="reset" aria-label="Overview">Overview</button></div>
         <canvas id="map" width="672" height="480" aria-label="Top-down village map. Click a citizen to inspect them."></canvas>
       </div>
       <div id="marker-choice" role="group" aria-label="Choose a resident" hidden></div>
@@ -119,6 +119,8 @@
       </section>
     </aside>
   </main>
+  <script src="/static/three.js"></script>
+  <script src="/static/village3d.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/experiments.js"></script>
 </body>
