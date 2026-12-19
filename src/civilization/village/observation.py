@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 from civilization.village.events import Event
 from civilization.village.model import Citizen, Message, Rules, Tile, TradeOffer
+from civilization.village.relationships import Relationship
 from civilization.village.world_events import EnvironmentEvent
 
 
@@ -42,5 +43,6 @@ class Observation(BaseModel):
     conversation: list[Message] = []  # recent messages I sent or received
     offers_for_me: list[TradeOffer] = []  # pending offers I can answer
     my_offers: list[TradeOffer] = []  # my pending offers
+    relationships: dict[str, Relationship] = {}  # my own view of others (last changes only)
     active_events: list[EnvironmentEvent] = []  # public conditions everyone knows about
     triggers: list[str] = []  # why I'm being asked to decide now (set by the orchestrator)

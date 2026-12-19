@@ -88,6 +88,15 @@ def turn_prompt(obs: Observation) -> str:
         spot = obs.places[p.location].name if p.location else f"on the road at {p.tile}"
         near = " (next to you)" if p.distance <= r.trade_distance else f" ({p.distance} tiles away)"
         lines.append(f"- {p.name} ({p.id}), {p.occupation}: {spot}, {p.activity}{near}")
+    if obs.relationships:
+        names = {p.id: p.name for p in obs.citizens}
+        lines += ["", "How you feel about people (your own view, from what happened):"]
+        for other, rel in sorted(obs.relationships.items()):
+            lines.append(
+                f"- {names.get(other, other)}: trust {rel.trust}, affinity {rel.affinity}, "
+                f"respect {rel.respect}"
+                + (f" (last: {rel.history[-1].reason})" if rel.history else "")
+            )
     if obs.offers_for_me:
         lines += ["", "Offers waiting for your answer:"]
         for o in obs.offers_for_me:

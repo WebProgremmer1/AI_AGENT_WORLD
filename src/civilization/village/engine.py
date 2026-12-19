@@ -38,6 +38,7 @@ from civilization.village.model import WORKPLACE, Citizen, Items, Message, Trade
 from civilization.village.observation import Observation, PlaceInfo, PublicCitizen
 from civilization.village.pathfinding import find_path
 from civilization.village.policy import Policy
+from civilization.village.relationships import RelationshipBook, label
 from civilization.village.world_events import (
     EnvironmentEvent,
     EventRequest,
@@ -65,6 +66,7 @@ class VillageEngine:
         self._next_id = 1
         self._walls = village.walls()
         self._pending: dict[str, tuple[Future[Decision], int]] = {}
+        self.relationships = RelationshipBook()
 
     # --- public ---------------------------------------------------------------
 
@@ -154,6 +156,10 @@ class VillageEngine:
             nearby=[o.id for o in others if o.distance <= NEARBY_TILES],
             visible_stock=stock,
             rules=v.rules.model_copy(),
+            relationships={
+                other: rel.model_copy(update={"history": rel.history[-3:]}, deep=True)
+                for other, rel in self.relationships.toward(cid).items()
+            },
             active_events=[e.model_copy(deep=True) for e in active(v.environment)],
             recent_results=[e.model_copy() for e in mine],
             citizens=others,
@@ -219,9 +225,22 @@ class VillageEngine:
         involved = [e for e in self.events if e.actor == cid or e.target == cid]
         talk = [m for m in v.messages if m.sender == cid or m.recipient == cid]
         trades = [o for o in v.offers.values() if cid in (o.proposer, o.recipient)]
+        book = self.relationships
+        relationships = {
+            other: {
+                direction: {**rel.model_dump(), "label": label(rel)}
+                for direction, rel in (
+                    ("toward", book.get(cid, other)),
+                    ("from", book.get(other, cid)),
+                )
+            }
+            for other in sorted(v.citizens)
+            if other != cid
+        }
         return {
             **c.model_dump(),
             "location": here.id if here else None,
+            "relationships": relationships,
             "recent_events": [e.model_dump() for e in involved][-recent:],
             "messages": [m.model_dump() for m in talk][-15:],
             "offers": [o.model_dump() for o in trades][-10:],
@@ -651,6 +670,7 @@ class VillageEngine:
                 f"{c.name} gave {other.name} {action.items.describe()} as a gift.",
                 target=other.id,
                 summary=why,
+                **action.items.nonzero(),
             )
 
     def _new_offer(
@@ -771,7 +791,12 @@ class VillageEngine:
         )
         self._next_id += 1
         self.events.append(event)
+        self._on_event(event)
         return event
+
+    def _on_event(self, event: Event) -> None:
+        """Every logged event passes through here once: relationships (and memory) update."""
+        self.relationships.apply_event(event, self.village)
 
 
 def default_engine() -> VillageEngine:

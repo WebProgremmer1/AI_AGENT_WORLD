@@ -13,6 +13,7 @@ Tile = tuple[int, int]
 ITEMS: tuple[str, ...] = ("food", "wood", "tools")
 Occupation = Literal["farmer", "lumberjack", "toolmaker"]
 WORKPLACE: dict[str, str] = {"farmer": "farm", "lumberjack": "forest", "toolmaker": "workshop"}
+PRODUCT: dict[str, str] = {"farmer": "food", "lumberjack": "wood", "toolmaker": "tools"}
 
 
 class Rules(BaseModel):
@@ -41,6 +42,10 @@ class Rules(BaseModel):
     max_trade_qty: int = 20
     trade_distance: int = 1  # same or neighbouring tile
     max_decision_age: int = 10  # ticks before a slow decision is discarded as stale
+    # relationships (M3): applied once per resolved event, clamped to -100..100
+    gift_affinity: int = 10  # the recipient's affinity toward the giver
+    trade_trust: int = 3  # both sides of a completed trade
+    own_product_respect: int = 2  # toward a partner who traded goods of their own making
 
 
 class Items(BaseModel):

@@ -1,0 +1,117 @@
+"""Directional relationships: how one citizen sees another (spec §8).
+
+Scores change only from resolved events, under a few transparent rules, and only for the
+people involved. Every change records its reason and source event, and an event can never
+change the same score twice. Lawful refusals, counters, expiries and withdrawals change
+nothing: turning down a barter offer is not a betrayal.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+from civilization.village.events import Event
+from civilization.village.model import PRODUCT, Items, Village
+
+Dimension = Literal["trust", "affinity", "respect"]
+LIMIT = 100
+
+
+class RelationshipChange(BaseModel):
+    event_id: int
+    tick: int
+    dimension: Dimension
+    delta: int
+    reason: str
+
+
+class Relationship(BaseModel):
+    trust: int = 0
+    affinity: int = 0
+    respect: int = 0
+    history: list[RelationshipChange] = []
+
+
+def label(rel: Relationship) -> str:
+    """A display label derived from the scores. Behaviour never depends on it."""
+    if rel.affinity >= 20 and rel.trust >= 5:
+        return "friend"
+    if rel.trust >= 10:
+        return "trusted partner"
+    if rel.affinity <= -20:
+        return "rival"
+    if rel.trust <= -10:
+        return "distrustful"
+    if rel.trust or rel.affinity or rel.respect or rel.history:
+        return "acquaintance"
+    return "stranger"
+
+
+class RelationshipBook(BaseModel):
+    edges: dict[str, Relationship] = {}  # "source->target"
+    processed: set[str] = set()  # "event_id:source->target:dimension"
+
+    def get(self, source: str, target: str) -> Relationship:
+        return self.edges.get(f"{source}->{target}", Relationship())
+
+    def toward(self, source: str) -> dict[str, Relationship]:
+        prefix = f"{source}->"
+        return {k[len(prefix) :]: r for k, r in self.edges.items() if k.startswith(prefix)}
+
+    def apply_event(
+        self, event: Event, village: Village
+    ) -> list[tuple[str, str, RelationshipChange]]:
+        """Apply the rules for one logged event. Returns the changes actually made."""
+        r = village.rules
+        planned: list[tuple[str, str, Dimension, int, str]] = []
+        if event.type == "gift_given" and event.actor and event.target:
+            what = Items(**{k: v for k, v in event.data.items() if k in Items.model_fields})
+            giver = village.citizens[event.actor].name
+            planned.append(
+                (
+                    event.target,
+                    event.actor,
+                    "affinity",
+                    r.gift_affinity,
+                    f"{giver} gave me {what.describe()} as a gift",
+                )
+            )
+        elif event.type == "trade_accepted" and event.actor and event.target:
+            offer = village.offers.get(str(event.data.get("offer_id", "")))
+            if offer is not None:
+                accepter, proposer = event.actor, event.target
+                for me, them, they_gave in (
+                    (accepter, proposer, offer.gives),
+                    (proposer, accepter, offer.requests),
+                ):
+                    name = village.citizens[them].name
+                    planned.append(
+                        (me, them, "trust", r.trade_trust, f"{name} completed a trade with me")
+                    )
+                    product = PRODUCT[village.citizens[them].occupation]
+                    if getattr(they_gave, product) > 0:
+                        planned.append(
+                            (
+                                me,
+                                them,
+                                "respect",
+                                r.own_product_respect,
+                                f"{name} traded me {product} they produced",
+                            )
+                        )
+        changes = []
+        for source, target, dim, delta, reason in planned:
+            key = f"{event.id}:{source}->{target}:{dim}"
+            if key in self.processed:
+                continue
+            self.processed.add(key)
+            rel = self.edges.setdefault(f"{source}->{target}", Relationship())
+            old = getattr(rel, dim)
+            new = max(-LIMIT, min(LIMIT, old + delta))
+            setattr(rel, dim, new)
+            change = RelationshipChange(
+                event_id=event.id, tick=event.tick, dimension=dim, delta=new - old, reason=reason
+            )
+            rel.history.append(change)
+            changes.append((source, target, change))
+        return changes
