@@ -101,6 +101,11 @@ cutters can resume supplying wood, and volunteers can repair a workshop without 
 Forest ballots consider remaining stock, regrowth, demand and damage. The feed shows why
 each resident voted.
 
+While a drought, winter or harvest changes food output, each worker keeps the fraction
+that rounding would drop and adds it to their next work. A forager in a severe drought
+(2 x 0.3 = 0.6 per work) therefore finds 3 food every 5 sessions instead of none, so the
+advertised percentage holds on average.
+
 Use either severe drought preset to compare a seven-day shock starting immediately or
 after five days. The comparison displays observed ticks and offers a longer run when the
 full interval fits within twelve days. The food estimate assumes equal sharing at current

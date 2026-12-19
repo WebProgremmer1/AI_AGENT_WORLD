@@ -60,6 +60,11 @@ def test_recovery_and_workshop_repair(name, shock):
             type=shock, duration_days=10, severity="severe" if shock == "drought" else "mild"
         )
     )
+    if shock == "drought":
+        # Fractional output now carries over, so a severe drought alone no longer starves
+        # anyone into retraining. A winter on top (x0.3 x 0.75) still does, which keeps
+        # the retrain-and-return path under test.
+        engine.schedule_event(EventRequest(type="winter", duration_days=10))
     engine.schedule_event(EventRequest(type="storm", start_tick=481, duration_days=5))
     events = engine.run(1200)
     assert any(e.type == "workshop_repaired" and 481 <= e.tick < 681 for e in events)

@@ -1,6 +1,8 @@
 """Spec milestone 3: environmental events, the experiment panel's API, scripted scarcity
 reactions and metrics. No test calls a real model."""
 
+import math
+
 import pytest
 from pydantic import ValidationError
 from test_village import Scripted, engine_with, place, three_citizen_engine
@@ -50,6 +52,53 @@ def test_severe_drought_can_yield_zero():
     work = last_work(e, "emma")
     assert work.data["food"] == 0  # floor(3 * 0.3)
     assert work.success
+
+
+def works_of(e, cid):
+    return [ev.data["food"] for ev in events_of(e, "work_completed") if ev.actor == cid]
+
+
+def test_severe_drought_carries_the_remainder():
+    # 3 x 0.3 = 0.9 food per work: the fractions add up instead of being lost,
+    # so the advertised -70% holds on average instead of becoming -100%.
+    e = farming_engine()
+    e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=5))
+    e.run(4 * 10)  # ten works of three ticks each, the first ending at tick 4
+    made = works_of(e, "emma")
+    assert made[:5] == [0, 1, 1, 1, 1]  # 0.9, 1.8, 2.7, 3.6, 4.5 accumulated
+    assert sum(made) == math.floor(0.9 * len(made) + 1e-9)
+
+
+def test_hungry_worker_in_a_drought_carries_the_remainder():
+    # 3 x 0.5 (drought) x 0.5 (hungry) = 0.75 per work
+    e = farming_engine()
+    e.village.citizens["emma"].inventory["food"] = 0
+    e.village.citizens["emma"].needs.hunger = 100
+    e.schedule_event(EventRequest(type="drought", duration_days=3))
+    e.run(13)
+    assert works_of(e, "emma")[:4] == [0, 1, 1, 1]  # 0.75, 1.5, 2.25, 3.0
+
+
+def test_remainder_is_saved_and_unused_in_normal_conditions():
+    from civilization.village.saves import engine_state, restore_engine
+
+    e = farming_engine()
+    e.schedule_event(EventRequest(type="drought", severity="severe", duration_days=1))
+    e.run(4)
+    assert e.village.citizens["emma"].food_carry == 900  # thousandths of a food
+    copy = farming_engine()
+    restore_engine(copy, engine_state(e))
+    assert copy.village.citizens["emma"].food_carry == 900
+    e.run(e.village.rules.ticks_per_day)  # the drought ends: full output, carry untouched
+    assert works_of(e, "emma")[-1] == 3
+    assert e.village.citizens["emma"].food_carry < 1000
+
+
+def test_normal_work_never_builds_a_remainder():
+    e = farming_engine()
+    e.run(40)
+    assert set(works_of(e, "emma")) == {3}
+    assert e.village.citizens["emma"].food_carry == 0
 
 
 def test_two_droughts_stack_and_end_separately():

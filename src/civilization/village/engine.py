@@ -1007,7 +1007,12 @@ class VillageEngine:
         bonus = r.tool_bonus if using_tool else 0
         hungry = c.needs.hunger >= r.hungry_at
         conditions = food_multiplier(v.environment) if job.product == "food" else 1.0
-        amount = self._yield(job.amount + bonus, hungry and job.hunger_halves, conditions)
+        if conditions == 1.0:
+            amount = self._yield(job.amount + bonus, hungry and job.hunger_halves)
+        else:
+            amount, c.food_carry = self._carried_yield(
+                job.amount + bonus, hungry and job.hunger_halves, conditions, c.food_carry
+            )
         if job.draws_from_forest:
             amount = min(amount, v.woodlot_stock)
             if r.forest_limit:
@@ -1065,6 +1070,13 @@ class VillageEngine:
     def _yield(base: int, hungry: bool, multiplier: float = 1.0) -> int:
         """Spec §10: base (plus tool bonus) x event multiplier x hunger multiplier, rounded down."""
         return math.floor(base * multiplier * (0.5 if hungry else 1.0) + 1e-9)
+
+    @staticmethod
+    def _carried_yield(base: int, hungry: bool, multiplier: float, carry: int) -> tuple[int, int]:
+        """Like `_yield`, but the fraction rounded off is kept and added to the next work.
+        Counted in whole thousandths so the result is exact and replays identically."""
+        exact = round(base * multiplier * (0.5 if hungry else 1.0) * 1000) + carry
+        return exact // 1000, exact % 1000
 
     def _path(self, c: Citizen, goal: tuple[int, int]) -> list[tuple[int, int]] | None:
         v = self.village

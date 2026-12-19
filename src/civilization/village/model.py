@@ -224,6 +224,9 @@ class Citizen(BaseModel):
     last_summary: str = ""
     return_job: str | None = None
     harvested_today: int = 0
+    # Thousandths of a food left over from work under changed conditions (a drought,
+    # winter or harvest), so fractional output adds up instead of being rounded away.
+    food_carry: int = Field(0, ge=0, lt=1000)
     messages_sent_today: int = 0
     seen_message_id: int = 0  # messages up to this id were shown to the policy
 
