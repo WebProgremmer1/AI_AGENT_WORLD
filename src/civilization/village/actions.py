@@ -166,7 +166,13 @@ class ClanStatement(BaseModel):
 
 class ClanDiplomacy(BaseModel):
     type: Literal["clan_diplomacy"] = "clan_diplomacy"
-    choice: Literal["demand", "reject", "declare", "peace", "accept", "ceasefire"]
+    choice: Literal["demand", "reject", "declare", "peace", "accept", "ceasefire", "contest"]
+
+
+class ContactResponse(BaseModel):
+    type: Literal["contact_response"] = "contact_response"
+    choice: Literal["greet", "observe", "threaten", "warn", "leave"]
+    visitor: str
 
 
 AnyAction = (
@@ -195,6 +201,7 @@ AnyAction = (
     | AskForHelp
     | ClanStatement
     | ClanDiplomacy
+    | ContactResponse
 )
 Action = Annotated[AnyAction, Field(discriminator="type")]
 

@@ -21,6 +21,7 @@ from civilization.village.actions import (
     AskForHelp,
     CancelTrade,
     Consume,
+    ContactResponse,
     Contribute,
     CounterTrade,
     Decision,
@@ -166,6 +167,8 @@ class RoutinePolicy:
                 else MoveTo(destination_id=target),
                 summary=f"Meals have stabilized. Returning to work as a {me.return_job}.",
             )
+        if contact := self._contact(obs):
+            return contact
         if project := self._community(obs):
             return project
         if trade := self._seek_trade(obs):
@@ -176,8 +179,9 @@ class RoutinePolicy:
             job.service == "builder"
             and (obs.community.get("sheltered") or me.count("wood") < 2 or not me.count("tools"))
         ):
-            if obs.location != "market":
-                return Decision(action=MoveTo(destination_id="market"), summary="Going to market.")
+            market = obs.local_places.get("market", "market")
+            if obs.location != market:
+                return Decision(action=MoveTo(destination_id=market), summary="Going to market.")
             return Decision(action=Wait(duration=4), summary="Waiting for offers at market.")
         if obs.community.get("storm") and obs.places[job.workplace].kind == "workshop":
             return Decision(action=Wait(duration=3), summary="Waiting for workshop repairs.")
@@ -285,12 +289,58 @@ class RoutinePolicy:
                     summary="(scripted) Going to our store for a ration.",
                 )
             return Decision(action=DrawRation(), summary="(scripted) Drawing my ration.")
+
+    def _contact(self, obs: Observation) -> Decision | None:
+        context = obs.first_contact
+        if not context or not context["pass_open"]:
+            return None
+        me = obs.me
+        for other in context["nearby_visitors"]:
+            relation = obs.relationships.get(other)
+            trust = relation.trust if relation else 0
+            if trust < -12 and me.traits.risk_tolerance >= 0.55:
+                choice = "threaten"
+            elif other in context["warnings"] and trust <= 0 and me.traits.risk_tolerance < 0.4:
+                choice = "leave"
+            elif trust >= 0 and me.traits.sociability >= 0.5:
+                choice = "greet"
+            elif me.traits.curiosity >= 0.5:
+                choice = "observe"
+            else:
+                choice = "leave"
+            return Decision(action=ContactResponse(choice=choice, visitor=other))
+        if context["unshared_warnings"] and me.traits.risk_tolerance < 0.45:
+            if any(
+                p.id in obs.nearby and p.id not in context["known_visitors"] for p in obs.citizens
+            ):
+                return Decision(
+                    action=ContactResponse(
+                        choice="warn",
+                        visitor=context["unshared_warnings"][0],
+                    )
+                )
+        destination = context["explore_destination"]
+        interval = max(1, obs.ticks_per_day // 2)
+        if (
+            destination
+            and obs.location != destination
+            and me.traits.curiosity >= 0.55
+            and me.needs.energy >= 45
+            and me.count("food") >= 2
+            and (obs.tick + sum(map(ord, me.id))) % interval < 3
+        ):
+            return Decision(
+                action=MoveTo(destination_id=destination), summary="Exploring the mountain route."
+            )
         return None
 
     def _community(self, obs: Observation) -> Decision | None:
         me = obs.me
         job = obs.jobs[me.occupation]
-        if obs.community.get("storm") and "quarry" not in obs.places and "workshop" in obs.places:
+        workshop = obs.local_places.get("workshop", "workshop")
+        quarry = obs.local_places.get("quarry", "quarry")
+        market = obs.local_places.get("market", "market")
+        if obs.community.get("storm") and quarry not in obs.places and workshop in obs.places:
             builders = [p for p in obs.citizens if obs.jobs[p.occupation].service == "builder"]
             if job.draws_from_forest and me.count("wood") >= 2 and builders:
                 builder = builders[0]
@@ -299,15 +349,15 @@ class RoutinePolicy:
                         action=GiveGift(recipient_id=builder.id, items=Items(wood=2)),
                         summary="Bringing wood for workshop repairs.",
                     )
-                if obs.location != "workshop":
+                if obs.location != workshop:
                     return Decision(
-                        action=MoveTo(destination_id="workshop"),
+                        action=MoveTo(destination_id=workshop),
                         summary="Taking repair wood to the workshop.",
                     )
             if job.service == "builder" and not me.count("stone") and me.count("wood") < 2:
-                if obs.location != "workshop":
+                if obs.location != workshop:
                     return Decision(
-                        action=MoveTo(destination_id="workshop"),
+                        action=MoveTo(destination_id=workshop),
                         summary="Meeting wood suppliers for repairs.",
                     )
                 return Decision(action=Wait(duration=2), summary="Waiting for two repair wood.")
@@ -316,25 +366,23 @@ class RoutinePolicy:
         volunteer = not any(obs.jobs[p.occupation].service == "builder" for p in obs.citizens)
         if (
             obs.community.get("storm")
-            and "workshop" in obs.places
+            and workshop in obs.places
             and (
                 job.service == "builder"
-                or job.workplace == "workshop"
+                or job.workplace == workshop
                 or (volunteer and (me.count("wood") >= 2 or me.count("stone") or me.return_job))
             )
         ):
             if me.count("stone") or me.count("wood") >= 2:
-                if obs.location == "workshop":
+                if obs.location == workshop:
                     return Decision(action=Repair(), summary="Repairing the damaged workshop.")
                 return Decision(
-                    action=MoveTo(destination_id="workshop"), summary="Heading to repair."
+                    action=MoveTo(destination_id=workshop), summary="Heading to repair."
                 )
-            if "quarry" in obs.places:
-                if obs.location == "quarry":
+            if quarry in obs.places:
+                if obs.location == quarry:
                     return Decision(action=Quarry(), summary="Gathering repair materials.")
-                return Decision(
-                    action=MoveTo(destination_id="quarry"), summary="Looking for stone."
-                )
+                return Decision(action=MoveTo(destination_id=quarry), summary="Looking for stone.")
         if (
             obs.rules.council
             and obs.day != self.shared_day
@@ -342,11 +390,11 @@ class RoutinePolicy:
             and obs.community.get("pantry", 0) < len(obs.citizens)
             and not obs.my_offers
             and not obs.contracts
-            and "market" in obs.places
+            and market in obs.places
         ):
-            if obs.location != "market":
+            if obs.location != market:
                 return Decision(
-                    action=MoveTo(destination_id="market"),
+                    action=MoveTo(destination_id=market),
                     summary="Taking spare food to the pantry.",
                 )
             self.shared_day = obs.day
@@ -552,6 +600,8 @@ class RoutinePolicy:
         makers = sorted(
             (p for p in obs.citizens if obs.jobs[p.occupation].product == item), key=lambda p: p.id
         )
+        if obs.first_contact:
+            makers.sort(key=lambda p: p.distance)
         for person in makers:
             if any(o.recipient == person.id for o in obs.my_offers):
                 return person
@@ -579,6 +629,9 @@ class RoutinePolicy:
                 return None  # one offer per partner per day
             self.proposed_on_day[partner.id] = obs.day
             location = partner.location or obs.jobs[partner.occupation].workplace
+            site = obs.places.get(location)
+            meeting = site.name if site else "a place we both know"
+
             return Decision(
                 action=ProposeTrade(
                     recipient_id=partner.id,
@@ -587,7 +640,7 @@ class RoutinePolicy:
                     message=self._note(
                         obs,
                         f"{gives.describe()} for {requests.describe()} at "
-                        f"{obs.places[location].name} "
+                        f"{meeting} "
                         f"before tick {obs.tick + obs.ticks_per_day}?",
                     ),
                 ),

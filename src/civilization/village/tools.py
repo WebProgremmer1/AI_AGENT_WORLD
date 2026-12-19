@@ -184,12 +184,20 @@ def parse_decision(call: ToolCall) -> Decision:
     )
 
 
+CONTACT_RESPONSE_TOOL = _tool(
+    "contact_response",
+    "Respond to a nearby visitor, or tell nearby neighbours about a visitor you encountered.",
+    choice={"type": "string", "enum": ["greet", "observe", "threaten", "warn", "leave"]},
+    visitor=_string("Known visitor ID from your first-contact information."),
+)
+
+
 CLAN_DIPLOMACY_TOOL = _tool(
     "clan_diplomacy",
     "Choose one of your currently available clan diplomatic actions.",
     choice={
         "type": "string",
-        "enum": ["demand", "reject", "declare", "peace", "accept", "ceasefire"],
+        "enum": ["demand", "reject", "declare", "peace", "accept", "ceasefire", "contest"],
     },
 )
 

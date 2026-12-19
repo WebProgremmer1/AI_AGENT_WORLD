@@ -46,7 +46,12 @@ def apply(engine: "VillageEngine", c: Citizen, a: CivicAction, why: str) -> None
         )
     elif isinstance(a, Contribute):
         prior = v.community()["sharing_custom"]
-        v.pantry += a.food
+        if v.first_contact:
+            settlement = v.first_contact.territory(c.x)
+            if settlement:
+                v.first_contact.settlements[settlement].pantry += a.food
+        else:
+            v.pantry += a.food
         c.inventory["food"] -= a.food
         v.contributions[c.id] = v.contributions.get(c.id, 0) + a.food
         engine._log(
@@ -160,13 +165,25 @@ def introduce(engine: "VillageEngine", e: EnvironmentEvent) -> None:
         return
     homes = [b for b in v.buildings.values() if b.kind == "home"]
     home = min(homes, key=lambda b: sum(c.home == b.id for c in v.citizens.values()))
+    world = v.first_contact
+    region = world.territory(home.door[0]) if world else None
+    workplaces = {
+        site.id
+        for site in v.buildings.values()
+        if not world or world.territory(site.door[0]) == region
+    }
     rich = e.type == "wealthy_trader"
     risky = e.type == "risky_trader"
     if rich or risky:
-        v.jobs.setdefault("merchant", Job(workplace="market", service="merchant"))
-        role = "merchant"
+        market = next(
+            b.id for b in v.buildings.values() if b.kind == "market" and b.id in workplaces
+        )
+        role = "merchant" if market == "market" else f"{market}_merchant"
+        v.jobs.setdefault(role, Job(workplace=market, service="merchant"))
     else:
-        role = next(n for n, j in v.jobs.items() if j.product == "food")
+        role = next(
+            n for n, j in v.jobs.items() if j.product == "food" and j.workplace in workplaces
+        )
     number = len(v.citizens) + 1
     while f"arrival-{number}" in v.citizens:
         number += 1
@@ -199,6 +216,10 @@ def introduce(engine: "VillageEngine", e: EnvironmentEvent) -> None:
     )
     engine.policies[c.id] = engine.new_policy()
     v.citizens[c.id] = c
+    if world and region:
+        world.residents[c.id] = region
+        if v.politics.dispute:
+            v.politics.membership[c.id] = region
     engine._log(
         "arrived_in_village", c.id, f"{name} joined the village as a {role}.", **c.inventory
     )

@@ -40,6 +40,7 @@ from civilization.village.tools import (
     BELIEF_TOOL,
     CLAN_DIPLOMACY_TOOL,
     CLAN_STATEMENT_TOOL,
+    CONTACT_RESPONSE_TOOL,
     parse_decision,
 )
 
@@ -105,6 +106,10 @@ class VillageLLMPolicy:
             extra_tools.append(CLAN_STATEMENT_TOOL)
         if obs.clan_diplomacy:
             extra_tools.append(CLAN_DIPLOMACY_TOOL)
+        if obs.first_contact and (
+            obs.first_contact["nearby_visitors"] or obs.first_contact["unshared_warnings"]
+        ):
+            extra_tools.append(CONTACT_RESPONSE_TOOL)
         action_tools = [*ACTION_TOOLS, *extra_tools]
         action_names = ACTION_TOOL_NAMES | {tool.name for tool in extra_tools}
         messages: list[Message] = [UserMessage(content=prompt)]

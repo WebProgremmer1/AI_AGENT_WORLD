@@ -32,7 +32,7 @@ class PublicCitizen(BaseModel):
     name: str
     occupation: str
     location: str | None  # building id, or None when on the road
-    tile: Tile
+    tile: Tile | None
     activity: str
     distance: int
 
@@ -70,6 +70,8 @@ class Observation(BaseModel):
     offers_for_me: list[TradeOffer] = []  # pending offers I can answer
     contracts: list[Contract] = []
     community: dict = {}
+    local_places: dict[str, str] = {}
+    first_contact: dict | None = None
     voted: bool = False
     available: dict[str, str] = {}
     clan_knowledge: dict | None = None

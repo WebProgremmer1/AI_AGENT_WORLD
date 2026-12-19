@@ -23,6 +23,13 @@ RECALL_EPISODIC = 5
 RECALL_BELIEFS = 3
 
 SALIENCE: dict[str, float] = {
+    "first_contact": 0.95,
+    "contact_met": 0.78,
+    "contact_greeted": 0.7,
+    "contact_threatened": 0.9,
+    "contact_warning": 0.73,
+    "landmark_discovered": 0.65,
+    "pass_opened": 0.82,
     "contract_kept": 0.8,
     "contract_broken": 0.95,
     "contract_active": 0.8,
@@ -76,6 +83,7 @@ NOT_REMEMBERED = {
     "decision_discarded",
 }
 PUBLIC = {
+    "pass_opened",
     "environment_started",
     "environment_ended",
     "ballot_result",
@@ -340,6 +348,9 @@ def _describe(
         details.update({f"got_{k}": v for k, v in got.nonzero().items()})
         text = f"I traded {gave.describe()} to {other} for {got.describe()}."
         return text, "personally_observed", details
+    if kind == "contact_warning":
+        provenance = "personally_observed" if cid == actor else "reported_statement"
+        return event.message, provenance, details
     if kind == "message_delivered":
         if cid != actor:
             return None  # the sender remembers sending it

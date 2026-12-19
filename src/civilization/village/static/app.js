@@ -30,6 +30,7 @@ const OFFER = new Set(["trade_proposed", "trade_countered", "trade_rejected", "t
 const ENV = new Set(["environment_started", "environment_ended", "environment_scheduled"]);
 const HIDDEN_IN_FEED = new Set(["message_delivered", "wait_started"]);
 const KIND_STYLE = {
+  trail: {fill: "#baa985", roof: "#837351"},
   forest: { fill: "#4f7a45", roof: "#3c5f35" },
   workshop: { fill: "#9b7b5a", roof: "#6e5039" },
   market: { fill: "#d9c79a", roof: "#c69a1e" },
@@ -73,6 +74,18 @@ function drawGround(snap) {
       }
     }
   }
+  const contact = snap.first_contact;
+  if (contact) {
+    const [x, y] = contact.passage;
+    const west = contact.settlements.Riverside.end_x;
+    const east = contact.settlements.Hill.origin_x;
+    ctx.fillStyle = "#d2bd90";
+    ctx.fillRect(west * TILE, (y + .32) * TILE, (east - west) * TILE, .36 * TILE);
+    if (!contact.opened) {
+      ctx.fillStyle = "#54594e";
+      ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+    }
+  }
   if (snap.community.winter) {
     ctx.fillStyle = "rgba(237,247,255,.7)";
     ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -97,6 +110,7 @@ function drawGround(snap) {
 
 function drawBuildings(snap) {
   for (const b of snap.buildings) {
+    if (b.kind === "trail") continue;
     const style = KIND_STYLE[b.kind];
     const x = b.x * TILE, y = b.y * TILE, w = b.w * TILE, h = b.h * TILE;
     if (b.kind === "forest") {
@@ -279,13 +293,21 @@ try {
 }
 
 function render(now) {
-  if (state.snap && worldView) {
+  if (state.snap && worldView && !state.snap.first_contact) {
     worldView.draw(state.snap,citizenPositions(now),state.selected,now);
   } else if (state.snap) {
     drawGround(state.snap);
     drawBuildings(state.snap);
     drawDaylight(state.snap);
     drawCitizens(now);
+    if (state.snap.first_contact) {
+      ctx.textAlign = "left";
+      ctx.font = "bold 22px Georgia";
+      ctx.fillStyle = "#243727";
+      for (const [name, stock] of Object.entries(state.snap.first_contact.settlements)) {
+        ctx.fillText(name, (stock.origin_x + .45) * TILE, canvas.height - .5 * TILE);
+      }
+    }
   }
   requestAnimationFrame(render);
 }
@@ -345,7 +367,7 @@ function renderClans(snap) {
   const pactDuty = neutral && war && dispute.defense_pact && !dispute.pact_response
     && dispute.defense_pact !== dispute.wars.at(-1).declared_by;
   const enabled = {
-    start: !dispute, demand: dispute && !war && !pending && !neutral,
+    start: !dispute && !snap.first_contact, demand: dispute && !war && !pending && !neutral,
     reject: dispute && !war && !neutral && dispute.demands.includes(other)
       && !dispute.rejected.includes(other),
     declare: dispute && !war && !neutral && dispute.rejected.includes(clan)
@@ -382,7 +404,8 @@ function renderClans(snap) {
   const band = level >= 80 ? "Critical" : level >= 55 ? "Hostile" : level >= 30 ? "Uneasy" : "Peaceful";
   $("clan-status").textContent = dispute
     ? `${band} · ${level}/100 · ${war ? "At war" : "At peace"} · ${placeName(dispute.location)}`
-    : "Form clans, then schedule a storm in the experiment panel.";
+    : snap.first_contact ? "Village diplomacy begins after the first encounter."
+      : "Form clans, then schedule a storm in the experiment panel.";
   const detail = [];
   if (offer) {
     const terms = offer.endsWith(":peace") ? ` · ${dispute.peace_terms}` : "";
@@ -486,6 +509,35 @@ $("clan-perspective-open").addEventListener("click", async () => {
 
 function updateHeader(snap) {
   renderClans(snap);
+  const contact = snap.first_contact;
+  $("first-contact").hidden = !contact;
+  $("world").hidden = !worldView || !!contact;
+  canvas.hidden = !!worldView && !contact;
+  document.querySelector(".camera-bar").hidden = !worldView || !!contact;
+  if (contact) {
+    const meeting = contact.first_meeting === null
+      ? "No cross-village encounter yet." : `First contact at tick ${contact.first_meeting}.`;
+    const opening = contact.opened
+      ? `Mountain pass opened at tick ${contact.open_tick}.`
+      : `Mountain pass closed until tick ${contact.open_tick}.`;
+    const relations = contact.tension === null ? "" :
+      ` ${contact.at_war ? "At war" : "At peace"} · tension ${contact.tension}/100.`;
+    $("pass-status").textContent = `${opening} ${meeting}${relations}`;
+    $("settlement-stocks").replaceChildren(
+      ...Object.entries(contact.settlements).map(([name, stock]) =>
+        el("p", `${name} · ${stock.citizens.length} residents · ${stock.pantry} pantry food · ${stock.food} food held · ${stock.wood}/${stock.capacity} forest wood`)
+      )
+    );
+    const chronicle = $("contact-chronicle");
+    const latest = contact.chronicle.at(-1);
+    const mark = latest ? latest.join("|") : "";
+    if (chronicle.dataset.last !== mark) {
+      chronicle.replaceChildren(...contact.chronicle.slice().reverse().map(([tick, text]) =>
+        el("li", `Tick ${tick} · ${text}`)
+      ));
+      chronicle.dataset.last = mark;
+    }
+  }
   $("day").textContent = `Day ${snap.day}`;
   $("time-of-day").textContent = timeOfDayName(snap);
   $("population").textContent = `${snap.population} citizens`;
@@ -609,6 +661,13 @@ async function renderInspector() {
   };
   if (state.snap?.forest_limit) row("Forest", `${c.harvested_today} of ${state.snap.forest_limit} wood today`);
   if (c.activity.training_for) row("Studying", c.activity.training_for);
+  if (c.first_contact) {
+    row("Settlement", c.first_contact.settlement);
+    const contacts = c.first_contact.known_visitors.map(citizenName);
+    row("Visitors met", contacts.join(", ") || "None yet");
+    const reports = c.first_contact.warnings.map(citizenName);
+    if (reports.length) row("Heard warnings about", reports.join(", "));
+  }
   const knowledge = c.clan_knowledge;
   if (knowledge?.clan) {
     row("Clan", `${knowledge.clan} · ${knowledge.position} on war`);

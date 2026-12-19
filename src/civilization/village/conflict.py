@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 if TYPE_CHECKING:
     from civilization.village.engine import VillageEngine
     from civilization.village.events import Event
+    from civilization.village.model import Citizen
 
 Stance = Literal["believes", "unsure", "disbelieves"]
 
@@ -90,6 +91,8 @@ class ClanPolitics(BaseModel):
 
 def start(engine: "VillageEngine") -> None:
     village = engine.village
+    if village.first_contact:
+        raise ValueError("Relations begin when residents of both settlements meet.")
     if village.politics.dispute is not None:
         raise ValueError("Clan politics is already active.")
     if len(village.citizens) < 3:
@@ -122,8 +125,15 @@ def storm_damage(engine: "VillageEngine") -> None:
         return
     x, y = store.door
     witnesses = [c.id for c in village.citizens.values() if abs(c.x - x) + abs(c.y - y) <= 3]
-    lost = min(village.pantry, 4)
-    village.pantry -= lost
+    world = village.first_contact
+    region = world.territory(x) if world else None
+    if world and region:
+        supply = world.settlements[region]
+        lost = min(supply.pantry, 4)
+        supply.pantry -= lost
+    else:
+        lost = min(village.pantry, 4)
+        village.pantry -= lost
     politics.incidents.append(
         Incident(
             tick=village.tick,
@@ -302,6 +312,14 @@ def position(engine: "VillageEngine", citizen: str) -> str:
     ]
     if max(friends, default=0) >= 25:
         return "opposes"
+    if engine.village.first_contact:
+        world = engine.village.first_contact
+        perceived_threat = any(
+            world.residents.get(peer) != clan and relation.trust <= -12
+            for peer, relation in engine.relationships.toward(citizen).items()
+        )
+        if perceived_threat and citizen_state.traits.risk_tolerance >= 0.5:
+            return "supports"
     claims = (c for c in politics.claims if c.accused and c.accused != clan)
     opinions = [belief(engine, citizen, claim) for claim in claims]
     if "believes" in opinions:
@@ -487,16 +505,7 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
         case "contest":
             if not dispute.war or dispute.truce_until > village.tick:
                 raise ValueError("A confrontation requires an active war without a ceasefire.")
-            participants = {}
-            for name in (clan, other):
-                participants[name] = [
-                    c
-                    for cid, c in village.citizens.items()
-                    if politics.membership.get(cid) == name
-                    and abs(c.x - location.door[0]) + abs(c.y - location.door[1]) <= 3
-                    and dispute.injury_until.get(cid, 0) <= village.tick
-                    and position(engine, cid) != "opposes"
-                ]
+            participants = {name: contenders(engine, name) for name in (clan, other)}
             if not participants[clan]:
                 raise ValueError("No willing, uninjured members near the disputed location.")
             strength = {
@@ -508,6 +517,7 @@ def order(engine: "VillageEngine", request: ClanOrder) -> None:
             winner = clan if strength[clan] > strength[other] else other
             loser = other if winner == clan else clan
             dispute.controller = winner
+            dispute.last_diplomacy_tick = village.tick
             dispute.control_until = village.tick + village.rules.ticks_per_day
             if participants[loser]:
                 citizen = participants[loser][0]
@@ -848,6 +858,22 @@ def observe_exchange(engine: "VillageEngine", event: "Event") -> None:
         dispute.tension = min(100, dispute.tension + 10)
 
 
+def contenders(engine: "VillageEngine", clan: str) -> list["Citizen"]:
+    village = engine.village
+    politics = village.politics
+    dispute = politics.dispute
+    assert dispute
+    door = village.buildings[dispute.location].door
+    return [
+        c
+        for cid, c in village.citizens.items()
+        if politics.membership.get(cid) == clan
+        and abs(c.x - door[0]) + abs(c.y - door[1]) <= 3
+        and dispute.injury_until.get(cid, 0) <= village.tick
+        and position(engine, cid) != "opposes"
+    ]
+
+
 def diplomacy_options(engine: "VillageEngine", citizen: str) -> list[str]:
     politics = engine.village.politics
     dispute = politics.dispute
@@ -861,6 +887,14 @@ def diplomacy_options(engine: "VillageEngine", citizen: str) -> list[str]:
             offers.append("accept")
     elif dispute.war:
         offers.extend(("peace", "ceasefire"))
+    if (
+        engine.village.first_contact
+        and dispute.war
+        and dispute.truce_until <= engine.village.tick
+        and dispute.controller != clan
+        and contenders(engine, clan)
+    ):
+        offers.append("contest")
     elif dispute.demands:
         offers.append("peace")
     if not dispute.war:
@@ -1189,6 +1223,7 @@ def routine_diplomacy(engine: "VillageEngine") -> None:
                     ("accept", stance != "supports"),
                     ("peace", dispute.war is not None and stance == "opposes"),
                     ("declare", wants_war),
+                    ("contest", wants_war),
                     ("reject", wants_war),
                     ("demand", wants_war and dispute.tension >= 35),
                 )

@@ -35,7 +35,9 @@ def system_prompt(obs: Observation) -> str:
     job = obs.jobs[me.occupation]
     my_job = job_line(job, obs.places[job.workplace].name, r)
     tool_jobs = " and ".join(
-        obs.places[j.workplace].name.lower() + " work" for j in obs.jobs.values() if j.tool_helps
+        obs.places[j.workplace].name.lower() + " work"
+        for j in obs.jobs.values()
+        if j.tool_helps and j.workplace in obs.places
     )
     return f"""You are {me.name}, a citizen of a small autonomous village. \
 You are a {me.occupation}.
@@ -124,6 +126,8 @@ def turn_prompt(obs: Observation) -> str:
     if r.forest_limit:
         lines.append(f"Your forest allowance today: {r.forest_limit - me.harvested_today} left.")
     lines.append("Local checks: " + ", ".join(f"{k} — {v}" for k, v in obs.available.items()))
+    if obs.first_contact:
+        lines.append(f"Your knowledge of the settlements: {obs.first_contact}")
     if obs.clan_knowledge:
         lines.append(f"Your clan and accounts you know: {obs.clan_knowledge}")
     for incident, options in obs.clan_statements.items():
@@ -152,6 +156,9 @@ def turn_prompt(obs: Observation) -> str:
         lines.append(f"The forest has {obs.visible_stock.get('wood', 0)} wood left.")
     lines += ["", "Where everyone is:"]
     for p in obs.citizens:
+        if p.tile is None:
+            lines.append(f"- {p.name} ({p.id}), {p.occupation}: out of sight")
+            continue
         spot = obs.places[p.location].name if p.location else f"on the road at {p.tile}"
         near = " (next to you)" if p.distance <= r.trade_distance else f" ({p.distance} tiles away)"
         lines.append(f"- {p.name} ({p.id}), {p.occupation}: {spot}, {p.activity}{near}")

@@ -17,6 +17,7 @@ from pydantic import (
 
 from civilization.village.conflict import ClanPolitics
 from civilization.village.dilemmas import Dilemma
+from civilization.village.first_contact import PASS, FirstContact
 from civilization.village.world_events import EnvironmentEvent
 
 Tile = tuple[int, int]
@@ -197,7 +198,7 @@ class Rect(BaseModel):
 class Building(Rect):
     id: str
     name: str
-    kind: Literal["farm", "forest", "workshop", "market", "home", "quarry"]
+    kind: Literal["farm", "forest", "workshop", "market", "home", "quarry", "trail"]
     door: Tile
     solid: bool = True  # the footprint blocks walking, except the door tile
 
@@ -353,6 +354,7 @@ class Village(BaseModel):
     politics: ClanPolitics = Field(
         default_factory=ClanPolitics, exclude_if=lambda politics: politics.dispute is None
     )
+    first_contact: FirstContact | None = Field(None, exclude_if=lambda value: value is None)
     woodlot_stock: int = 30
     messages: list[Message] = []
     offers: dict[str, TradeOffer] = {}
@@ -444,7 +446,7 @@ class Village(BaseModel):
         for b in self.buildings.values():
             if b.door not in b.tiles():
                 raise ValueError(f"{b.id}: door {b.door} is outside the building")
-            if not self.walkable(b.door):
+            if not self.walkable(b.door) and not (self.first_contact and b.id == PASS):
                 raise ValueError(f"{b.id}: door {b.door} is blocked")
         for c in self.citizens.values():
             if c.home not in self.buildings:
@@ -519,6 +521,23 @@ class Village(BaseModel):
             "winter": self.winter,
         }
 
+    def forest_stock(self, site: str) -> int:
+        world = self.first_contact
+        if world:
+            territory = world.territory(self.buildings[site].door[0])
+            if territory:
+                return world.settlements[territory].wood
+        return self.woodlot_stock
+
+    def harvest_wood(self, site: str, amount: int) -> None:
+        world = self.first_contact
+        if world:
+            territory = world.territory(self.buildings[site].door[0])
+            if territory:
+                world.settlements[territory].wood -= amount
+                return
+        self.woodlot_stock -= amount
+
     def walls(self) -> set[Tile]:
         blocked: set[Tile] = set()
         for o in self.obstacles:
@@ -526,6 +545,8 @@ class Village(BaseModel):
         for b in self.buildings.values():
             if b.solid:
                 blocked |= b.tiles() - {b.door}
+        if self.first_contact and not self.first_contact.opened:
+            blocked.add(self.first_contact.passage)
         return blocked
 
     def walkable(self, tile: Tile) -> bool:
@@ -567,6 +588,10 @@ def load_village(source: str | Path | None = None) -> Village:
     None or "default" loads the bundled default village; a bare name matching a bundled
     village loads that one; anything else is read as a file path.
     """
+    if source == "first_contact":
+        from civilization.village.first_contact import build
+
+        return build(120, 14, 5, 10, 30)
     if source is None or source == "default":
         source = "default_village"
     if isinstance(source, str) and source in BUNDLED_VILLAGES:
