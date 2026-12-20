@@ -10,6 +10,8 @@ settlement. Each villager has their own goals, supplies, relationships, and memo
 
 ![Riverside and Hill covered in snow](docs/media/winter.png)
 
+[Watch the 35-second gameplay video (MP4)](docs/media/winter-gameplay.mp4?raw=true)
+
 ### Villager relationships
 
 ![Relationship map showing a villager's friendships and feuds](docs/media/relationship.png)
