@@ -4,6 +4,20 @@ AI Agent World is a 3D village simulator. Watch villagers build homes, grow food
 trade, prepare for winter, and decide how to respond when they meet another
 settlement. Each villager has their own goals, supplies, relationships, and memories.
 
+## Gameplay
+
+### Winter
+
+![Riverside and Hill covered in snow](docs/media/winter.png)
+
+### Villager relationships
+
+![Relationship map showing a villager's friendships and feuds](docs/media/relationship.png)
+
+### Hurricane
+
+![A hurricane hitting Riverside and Hill](docs/media/storm.png)
+
 ## Quick start
 
 On macOS, double-click `Village.command`. It starts the two-village founding scenario
