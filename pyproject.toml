@@ -1,0 +1,45 @@
+[project]
+name = "civilization"
+version = "0.1.0"
+description = "A virtual town of autonomous LLM-driven agents."
+readme = "README.md"
+authors = [
+    { name = "WebProgremmer1", email = "106685463+WebProgremmer1@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic>=2.23.0",
+    "fastapi>=0.168.3",
+    "pydantic>=2.14.4",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+civilization = "civilization.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# E/F: pycodestyle + pyflakes, I: import order, B: bugbear, UP: modern syntax, ANN: type hints
+select = ["E", "F", "I", "B", "UP", "ANN"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

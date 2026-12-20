@@ -1,0 +1,323 @@
+# 10 residents. Forest limits reset at dawn.
+# Coordinates are tiles: x grows to the right, y grows downward.
+# Rules use the defaults in model.Rules (which match the spec); override them under the rules table.
+
+width = 22
+height = 15
+
+[rules]
+training_ticks = 16
+forest_limit = 3
+woodlot_regrowth = 6
+scripted_contracts = true
+council = true
+
+[jobs.builder]
+workplace = "workshop"
+service = "builder"
+
+[jobs.merchant]
+workplace = "market"
+service = "merchant"
+
+
+[jobs.forager]
+workplace = "forest"
+product = "food"
+amount = 2
+
+[jobs.farmer]
+workplace = "farm"
+product = "food"
+amount = 3
+tool_helps = true
+
+[jobs.lumberjack]
+workplace = "forest"
+product = "wood"
+amount = 3
+tool_helps = true
+draws_from_forest = true
+
+[jobs.toolmaker]
+workplace = "workshop"
+product = "tools"
+amount = 1
+inputs = { wood = 2 }
+hunger_halves = false
+
+[[buildings]]
+id = "forest"
+name = "Forest"
+kind = "forest"
+x = 0
+y = 0
+w = 3
+h = 3
+door = [2, 2]
+
+[[buildings]]
+id = "workshop"
+name = "Workshop"
+kind = "workshop"
+x = 10
+y = 0
+w = 3
+h = 2
+door = [11, 1]
+
+[[buildings]]
+id = "market"
+name = "Marketplace"
+kind = "market"
+x = 5
+y = 3
+w = 4
+h = 3
+door = [6, 4]
+solid = false
+
+[[buildings]]
+id = "farm"
+name = "Farm"
+kind = "farm"
+x = 10
+y = 6
+w = 4
+h = 4
+door = [10, 6]
+
+[[buildings]]
+id = "home_arthur"
+name = "Arthur's home"
+kind = "home"
+x = 0
+y = 7
+w = 2
+h = 2
+door = [1, 7]
+
+[[buildings]]
+id = "home_oliver"
+name = "Oliver's home"
+kind = "home"
+x = 3
+y = 7
+w = 2
+h = 2
+door = [4, 7]
+
+[[buildings]]
+id = "home_emma"
+name = "Emma's home"
+kind = "home"
+x = 6
+y = 7
+w = 2
+h = 2
+door = [7, 7]
+
+[[buildings]]
+id = "home_shared"
+name = "Sophie and Henry's house"
+kind = "home"
+x = 8
+y = 8
+w = 2
+h = 2
+door = [8, 8]
+
+[[obstacles]]
+kind = "water"
+x = 11
+y = 3
+w = 2
+h = 2
+
+[[obstacles]]
+kind = "rock"
+x = 8
+y = 1
+
+[[obstacles]]
+kind = "rock"
+x = 3
+y = 4
+
+[[citizens]]
+id = "emma"
+name = "Emma"
+occupation = "farmer"
+home = "home_emma"
+color = "#e4572e"
+personality = "Generous, sociable, community-minded"
+long_term_goal = "Maintain a stable food supply and build durable relationships."
+current_goal = "Produce enough food for the next few days."
+inventory = { food = 3, tools = 1 }
+traits = { generosity = 0.85, sociability = 0.8, ambition = 0.35, risk_tolerance = 0.45, curiosity = 0.5, greed = 0.2, honesty = 0.8, loyalty = 0.8, fairness = 0.75 }
+
+[[citizens]]
+id = "arthur"
+name = "Arthur"
+occupation = "lumberjack"
+home = "home_arthur"
+color = "#4c956c"
+personality = "Suspicious, independent, risk-averse"
+long_term_goal = "Build a substantial personal stockpile and minimize dependencies."
+current_goal = "Gather wood for my stockpile."
+inventory = { food = 3, wood = 1 }
+traits = { generosity = 0.3, sociability = 0.25, ambition = 0.45, risk_tolerance = 0.15, curiosity = 0.3, greed = 0.55, honesty = 0.5, loyalty = 0.3, fairness = 0.45 }
+
+[[citizens]]
+id = "oliver"
+name = "Oliver"
+occupation = "toolmaker"
+home = "home_oliver"
+color = "#3d5a80"
+personality = "Ambitious, competitive, self-interested"
+long_term_goal = "Accumulate resources and become the most successful producer and trader."
+current_goal = "Turn my wood into tools."
+inventory = { food = 3, wood = 2 }
+traits = { generosity = 0.25, sociability = 0.5, ambition = 0.9, risk_tolerance = 0.6, curiosity = 0.55, greed = 0.8, honesty = 0.3, loyalty = 0.3, fairness = 0.35 }
+
+[[citizens]]
+id = "sophie"
+name = "Sophie"
+occupation = "farmer"
+home = "home_shared"
+color = "#9b5de5"
+personality = "Curious, creative, always looking for better methods"
+long_term_goal = "Discover more efficient ways of working and share what works."
+current_goal = "Learn how the farm and the village trade work."
+inventory = { food = 3, tools = 1 }
+traits = { generosity = 0.55, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.6, curiosity = 0.9, greed = 0.35, honesty = 0.7, loyalty = 0.55, fairness = 0.65 }
+
+[[citizens]]
+id = "henry"
+name = "Henry"
+occupation = "lumberjack"
+home = "home_shared"
+color = "#f4a259"
+personality = "Cautious, hard-working, loyal"
+long_term_goal = "Keep my household secure and stand by those who treat me fairly."
+current_goal = "Gather wood and keep a small reserve."
+inventory = { food = 3, wood = 1 }
+traits = { generosity = 0.5, sociability = 0.4, ambition = 0.4, risk_tolerance = 0.25, curiosity = 0.35, greed = 0.35, honesty = 0.8, loyalty = 0.9, fairness = 0.7 }
+
+[[obstacles]]
+kind = "water"
+x = 15
+y = 4
+w = 3
+h = 3
+
+[[obstacles]]
+kind = "rock"
+x = 9
+y = 11
+
+[[buildings]]
+id = "home_willow"
+name = "Willow House"
+kind = "home"
+x = 16
+y = 1
+w = 2
+h = 2
+door = [16, 1]
+
+[[citizens]]
+id = "iris"
+name = "Iris"
+occupation = "forager"
+home = "home_willow"
+color = "#98475e"
+personality = "Observant and patient"
+long_term_goal = "Map the most reliable berry patches."
+current_goal = "Secure food and start work."
+inventory = { food = 4 }
+traits = { generosity = 0.5, sociability = 0.6, ambition = 0.3, risk_tolerance = 0.8, curiosity = 0.9, greed = 0.3, honesty = 0.75, loyalty = 0.5, fairness = 0.7 }
+
+[[citizens]]
+id = "felix"
+name = "Felix"
+occupation = "lumberjack"
+home = "home_willow"
+color = "#266666"
+personality = "Methodical and thrifty"
+long_term_goal = "Build a reserve for lean seasons."
+current_goal = "Secure food and start work."
+inventory = { food = 1, wood = 1 }
+traits = { generosity = 0.4, sociability = 0.3, ambition = 0.3, risk_tolerance = 0.2, curiosity = 0.8, greed = 0.6, honesty = 0.7, loyalty = 0.4, fairness = 0.6 }
+
+[[buildings]]
+id = "home_oak"
+name = "Oak House"
+kind = "home"
+x = 18
+y = 8
+w = 2
+h = 2
+door = [18, 8]
+
+[[citizens]]
+id = "nora"
+name = "Nora"
+occupation = "toolmaker"
+home = "home_oak"
+color = "#7c5676"
+personality = "Precise and outspoken"
+long_term_goal = "Keep the workshop supplied with wood."
+current_goal = "Secure food and start work."
+inventory = { food = 3, wood = 2 }
+traits = { generosity = 0.6, sociability = 0.2, ambition = 0.5, risk_tolerance = 0.7, curiosity = 0.6, greed = 0.4, honesty = 0.9, loyalty = 0.4, fairness = 0.85 }
+
+[[citizens]]
+id = "sam"
+name = "Sam"
+occupation = "farmer"
+home = "home_oak"
+color = "#b95c35"
+personality = "Practical and outgoing"
+long_term_goal = "Find dependable buyers for fresh produce."
+current_goal = "Secure food and start work."
+inventory = { food = 3, tools = 1 }
+traits = { generosity = 0.4, sociability = 0.3, ambition = 0.6, risk_tolerance = 0.5, curiosity = 0.2, greed = 0.55, honesty = 0.45, loyalty = 0.6, fairness = 0.5 }
+
+[[buildings]]
+id = "home_elm"
+name = "Elm House"
+kind = "home"
+x = 13
+y = 12
+w = 2
+h = 2
+door = [13, 12]
+
+[[citizens]]
+id = "ada"
+name = "Ada"
+occupation = "lumberjack"
+home = "home_elm"
+color = "#4778ae"
+personality = "Resourceful and independent"
+long_term_goal = "Trade timber for a steady food supply."
+current_goal = "Secure food and start work."
+inventory = { food = 1, wood = 1 }
+traits = { generosity = 0.6, sociability = 0.6, ambition = 0.5, risk_tolerance = 0.4, curiosity = 0.6, greed = 0.4, honesty = 0.6, loyalty = 0.35, fairness = 0.55 }
+
+[[groups]]
+id = "emma_table"
+name = "Emma's Table"
+purpose = "Keep a shared food store so nobody in the group goes hungry."
+leader = "emma"
+members = ["emma", "arthur", "felix", "nora"]
+store_door = "home_emma"
+
+[[groups]]
+id = "sophie_hearth"
+name = "Sophie's Hearth"
+purpose = "Share food and wood within one household."
+leader = "sophie"
+members = ["sophie", "henry", "iris", "ada"]
+store_door = "home_shared"

@@ -1,0 +1,269 @@
+/* The dashboard around the map: tabs, the clan board, the feed filter.
+   Builds on style.css (its colours and fonts); the map itself is styled there. */
+
+:root {
+  --ink: #283d33;
+  --ink-soft: #536259;
+  --paper: #f4f4ea;
+  --panel: #eceee2;
+  --line: #d6dac6;
+  --accent: #c69a1e;
+  --secret: #6b3fa0;
+  --danger: #a13d2d;
+  --ok: #286648;
+}
+
+::selection { background: #f1dc9a; color: var(--ink); }
+
+/* ---------- header ---------- */
+.clock { grid-template-areas: "time controls" "facts facts" "life life"; }
+.clock .life { grid-area: life; margin: 0; font-size: 14px; color: #c3d0b4; }
+.clock .facts { font-size: 15px; }
+#event.active { color: #ffcf7a; }
+.controls button { background: #fff4d5; border-color: #fff4d5; color: #213e35; }
+.controls button:hover:not(:disabled) { background: #fff; }
+.controls button.quiet { color: #fff4d5; background: none; border-color: transparent; }
+.controls button.playing { background: var(--accent); border-color: var(--accent); }
+.controls select { background: #fff4d5; border-color: #fff4d5; }
+
+/* ---------- first contact strip ---------- */
+.strip { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--panel); }
+.strip p { margin: 0 0 8px; }
+.settlements { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; }
+.settlement { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 8px 12px; border-radius: 8px; background: #fff; font-size: 14px; }
+.settlement strong { font: 600 16px var(--serif); }
+
+/* ---------- panel tabs ---------- */
+.panel-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 18px 0 0; padding: 0 4px; border-bottom: 2px solid var(--line); }
+.panel-tabs button {
+  border: 0; border-radius: 8px 8px 0 0; background: none; color: var(--ink-soft);
+  padding: 9px 16px; font-weight: 600; font-size: 15px; margin-bottom: -2px;
+  border-bottom: 3px solid transparent;
+}
+.panel-tabs button:hover { color: var(--ink); background: rgba(255,255,255,.5); }
+.panel-tabs button[aria-selected="true"] { color: var(--ink); background: var(--panel); border-bottom-color: var(--accent); }
+.panel { background: var(--panel); border-radius: 0 0 12px 12px; padding: 16px 18px 20px; }
+.panel h3 { font: 600 17px var(--serif); margin: 18px 0 6px; }
+.panel .lead { margin: 0 0 14px; max-width: 70ch; color: var(--ink); }
+.panel details { border-top: 1px solid var(--line); padding: 10px 0; }
+.panel details:first-child { border-top: 0; }
+.panel summary { cursor: pointer; font: 600 17px var(--serif); padding: 2px 0; }
+.panel summary + .hint, .panel summary + div { margin-top: 6px; }
+button.primary { background: var(--ink); border-color: var(--ink); color: #fff4d5; }
+button.primary:hover:not(:disabled) { background: #1b3028; }
+.exp-status:empty { display: none; }
+
+/* ---------- experiments ---------- */
+.presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 14px; }
+.sift-label { font-size: 13px; color: var(--ink-soft); margin-right: 4px; }
+.presets button { border-radius: 999px; padding: 5px 14px; background: #fff; border-color: var(--line); }
+.presets button:hover { border-color: var(--ink); }
+.presets button.primary { background: var(--ink); border-color: var(--ink); }
+#delay { padding: 5px 8px; width: auto; } /* style.css sized it for a tick number */
+
+/* ---------- clan board ---------- */
+.drama {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 14px;
+  border-radius: 10px; background: #fff; border: 1.5px solid var(--line); font-size: 15px;
+}
+.drama .icon { width: 20px; height: 20px; flex: none; }
+.drama-crime { border-color: #d8c4ea; background: #f7f1fc; }
+.drama-move { border-color: #f0dca2; background: #fdf8e8; }
+.drama.flash { animation: drama-in 900ms cubic-bezier(.16, 1, .3, 1); }
+@keyframes drama-in {
+  from { transform: translateY(-6px); box-shadow: 0 6px 18px rgba(198,154,30,.35); }
+  to { transform: none; box-shadow: 0 0 0 rgba(0,0,0,0); }
+}
+
+.sift { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px; }
+.sift button, .feed-filter button {
+  border-radius: 999px; padding: 4px 12px; font-size: 14px; background: #fff; border-color: var(--line);
+}
+.sift button[aria-pressed="true"], .feed-filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff4d5; }
+
+.settlement-clans h3 { margin: 4px 0 8px; }
+.settlement-clans + .settlement-clans { margin-top: 14px; }
+.clan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+.clan {
+  background: #fff; border-radius: 12px; padding: 0 0 6px; overflow: hidden;
+  border: 1.5px solid color-mix(in srgb, var(--clan) 35%, white);
+}
+.clan header {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  padding: 10px 14px 8px; background: color-mix(in srgb, var(--clan) 14%, white);
+  border-bottom: 3px solid var(--clan);
+}
+.clan h4 { margin: 0; font: 600 18px var(--serif); color: color-mix(in srgb, var(--clan) 70%, black); }
+.clan .store { font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clan-meta { margin: 6px 14px 2px; font-size: 13px; color: var(--ink-soft); }
+.clan.loners { margin-top: 12px; border-style: dashed; }
+.barred { margin: 4px 14px 6px; font-size: 13px; color: var(--danger); }
+.members { list-style: none; margin: 0; padding: 2px 6px; }
+.member-button {
+  width: 100%; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  text-align: left; background: none; border: 1.5px solid transparent; border-radius: 8px; padding: 5px 8px;
+}
+.member-button:hover:not(:disabled) { background: color-mix(in srgb, var(--clan) 8%, white); }
+.member-button[aria-pressed="true"] { border-color: var(--clan); background: color-mix(in srgb, var(--clan) 8%, white); }
+.member-name { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.member-name small { color: var(--ink-soft); font-size: 12px; }
+.member.dim { opacity: .28; }
+.member.just-moved .member-button { border-color: var(--clan); box-shadow: 0 2px 10px color-mix(in srgb, var(--clan) 35%, transparent); }
+.badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 3px; font-size: 12px; line-height: 1;
+  padding: 3px 7px 3px 5px; border-radius: 999px; background: var(--panel); color: var(--ink-soft); white-space: nowrap;
+}
+.badge-leader { background: #f6e9bf; color: #6b4e05; }
+.badge-thief { background: #f2dcd7; color: #8a2b1d; }
+.badge-corruptible { background: #ead9f5; color: #5b2a86; }
+.badge-tempted { background: #f1eaf6; color: #6c4f84; }
+.badge-switched { background: #fbe7c4; color: #7a4a05; }
+.badge-wavering { background: #e3ecf4; color: #2d4d6b; }
+.badge-outsider { background: #dff0ea; color: #0f5a4c; }
+.badge-new { background: var(--ink); color: #fff4d5; padding-left: 7px; }
+
+.icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+.clan-pill {
+  display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap;
+  background: color-mix(in srgb, var(--clan) 15%, white); color: color-mix(in srgb, var(--clan) 75%, black);
+  border: 1.5px solid color-mix(in srgb, var(--clan) 45%, white);
+}
+.person {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px 1px 6px; border-radius: 999px;
+  background: #fff; border: 1.5px solid var(--line); font-weight: 600; font-size: 14px;
+}
+.person .dot { width: 10px; height: 10px; }
+.person:hover:not(:disabled) { border-color: var(--ink); }
+
+.clan-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 6px 24px; margin-top: 6px; }
+.moves, .crimes { list-style: none; margin: 8px 0 0; padding: 0; max-height: 340px; overflow: auto; }
+.moves li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.moves li .icon { width: 18px; height: 18px; color: var(--ink-soft); }
+.moves time, .crimes time { font-size: 12px; color: var(--ink-soft); min-width: 46px; font-variant-numeric: tabular-nums; }
+.crimes li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.crime p { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.crime-story { margin-top: 4px !important; font-size: 13px; padding-left: 52px; flex-wrap: nowrap !important; align-items: flex-start !important; }
+.crime-story .icon { margin-top: 2px; }
+.crime.secret .crime-story { color: var(--secret); }
+.crime.wrong .crime-story { color: var(--danger); font-weight: 600; }
+.crime.caught .crime-story { color: var(--ok); }
+.crime.open .crime-story { color: #7a5317; }
+.moves .empty, .crimes .empty { color: var(--ink-soft); border: 0; display: block; }
+
+.tempt { margin-top: 6px; }
+.temptation { display: grid; gap: 2px; margin-top: 8px; max-height: 420px; overflow: auto; }
+.tempt-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(140px, 1.4fr) minmax(140px, 1.4fr); gap: 12px; align-items: center; padding: 4px 0; }
+.tempt-row.dim { opacity: .28; }
+.tempt-head { font-size: 12px; color: var(--ink-soft); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.tempt-row > .person { justify-self: start; }
+.tempt-cell { display: flex; align-items: center; gap: 8px; }
+.tempt-cell small { font-size: 12px; color: var(--ink-soft); min-width: 92px; }
+.meter { flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.meter > i { display: block; height: 100%; border-radius: 4px; background: #8fa596; }
+.meter-tempted > i { background: #a98bc4; }
+.meter-corruptible > i { background: var(--secret); }
+.meter-steady > i { background: #8fa8bf; }
+.meter-wavering > i { background: #c27b17; }
+
+/* ---------- rivalry ---------- */
+.rivalry { margin-top: 18px; background: #fff; border-radius: 12px; padding: 10px 16px 14px !important; border: 1.5px solid var(--line) !important; }
+.rivalry > summary { display: flex; gap: 8px; align-items: baseline; }
+.summary-note { font: 14px var(--sans); color: var(--ink-soft); }
+.rivalry-status { margin: 10px 0 8px; font-weight: 600; }
+.orders { display: flex; flex-wrap: wrap; gap: 6px; }
+.orders button { background: var(--paper); }
+#clan-options { margin-top: 10px; }
+.rumors { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.rumors h4 { margin: 0 0 6px; font: 600 15px var(--serif); }
+.clan-detail { margin-top: 10px; font-size: 14px; }
+.clan-detail p { margin: 2px 0; }
+.clan-detail .roster { color: var(--ink-soft); }
+#clan-perspective { margin-top: 8px; border-top: 1px solid var(--line); }
+#clan-perspective summary { font: 600 14px var(--sans); }
+
+/* ---------- side: villager and feed ---------- */
+.clan-line { margin: -4px 0 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 14px; color: var(--ink-soft); }
+.inspector .knows { margin: 0; padding-left: 16px; font-size: 13px; }
+.feed-filter { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.feed-filter button { font-size: 13px; padding: 3px 10px; }
+.feed { max-height: 520px; }
+.feed li { display: block; }
+.feed time { display: inline-block; min-width: 44px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.feed .topic-crime { color: #6d2a1f; }
+.feed .topic-clan { color: #6b4e05; }
+.feed .tag.secret { background: #ead9f5; color: var(--secret); }
+#feed[data-filter="crime"] li:not([data-topic="crime"]),
+#feed[data-filter="clan"] li:not([data-topic="clan"]),
+#feed[data-filter="trade"] li:not([data-topic="trade"]),
+#feed[data-filter="env"] li:not([data-topic="env"]),
+#feed[data-filter="survival"] li:not([data-topic="survival"]),
+#feed:not([data-filter]) li[data-topic="routine"],
+#feed[data-filter="all"] li[data-topic="routine"] { display: none; }
+.side .citizens { max-height: none; }
+#panel-people .citizens { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); max-height: 520px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .drama.flash { animation: none; }
+}
+@media (max-width: 900px) {
+  .clock { grid-template-areas: "time" "controls" "facts" "life"; }
+  .tempt-row { grid-template-columns: 1fr 1fr; }
+  .tempt-row > :first-child { grid-column: 1 / -1; }
+  .crime-story { padding-left: 0; }
+}
+
+/* ---------- relationship map ---------- */
+.rel-headline { margin: 0 0 12px; font-size: 15px; color: var(--ink); min-height: 1.4em; }
+.rel-headline .rel-k { color: var(--ink-soft); }
+.rel-headline .rel-sep { color: var(--line); }
+.rel-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
+.rel-map { background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+.rel-map svg { display: block; width: 100%; height: auto; }
+.rel-node { cursor: pointer; transition: opacity .15s; }
+.rel-node text { font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.rel-node.is-focus text { font-weight: 700; font-size: 14px; }
+.rel-node.dim { opacity: .25; }
+.rel-node:hover circle, .rel-node:focus-visible circle { stroke-width: 5; }
+.rel-node:focus { outline: none; }
+.rel-node:focus-visible text { text-decoration: underline; }
+.rel-line { transition: opacity .15s; }
+.rel-lines:hover .rel-line { opacity: .15; }
+.rel-lines .rel-line:hover { opacity: 1; }
+.rel-side h3 { margin: 0 0 6px; }
+.rel-side h4 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-soft); }
+.rel-side > button { margin-bottom: 4px; }
+.rel-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rel-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0 3px 8px; border-left: 3px solid var(--ok); }
+.rel-list.bad li { border-left: 3px dashed var(--danger); }
+.rel-note { font-size: 12px; color: var(--ink-soft); text-align: right; }
+.rel-why { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.rel-why .up { color: var(--ok); }
+.rel-why .down { color: var(--danger); }
+.rel-side p { margin: 0 0 10px; }
+.rel-legend { margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; }
+.rel-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 900px) { .rel-layout { grid-template-columns: 1fr; } }
+
+/* ---------- Winter & health ---------- */
+.sv-season { font-weight: 600; margin: 0 0 .75rem; }
+.sv-settlement { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: .75rem 1rem; margin-bottom: .75rem; }
+.sv-head { display: flex; align-items: center; gap: .75rem; }
+.sv-head h3 { margin: 0; }
+.sv-badge { font-size: .85rem; font-weight: 600; padding: .15rem .6rem; border-radius: 999px; border: 1px solid currentColor; }
+.sv-badge.ok { color: #2f6b3a; }
+.sv-badge.warn { color: #8a5a00; }
+.sv-badge.bad { color: #a12a2a; }
+.sv-problems { margin: .5rem 0; padding-left: 1.2rem; }
+.sv-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .75rem; }
+.sv-fact { display: flex; flex-direction: column; gap: .15rem; }
+.sv-fact-label { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+.sv-fact-note { font-size: .85rem; opacity: .8; }
+.sv-table-wrap { overflow-x: auto; }
+.sv-table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.sv-table th, .sv-table td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line, #e5e5e5); }
+.sv-list { padding-left: 1.2rem; }
+.sv-list li { margin: .25rem 0; }
+.sv-bad { color: #a12a2a; }
+.sv-warn { color: #8a5a00; }
