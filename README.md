@@ -8,10 +8,11 @@ trade, prepare for winter, and decide how to respond when they meet another
 settlement. Each villager has their own goals, supplies, relationships, and memories.
 
 ## Gameplay
+https://github.com/user-attachments/assets/9fa8c2ce-1463-46e3-9cd6-8c8d9390b3b9
 
 ### Winter
 
-https://github.com/user-attachments/assets/9fa8c2ce-1463-46e3-9cd6-8c8d9390b3b9
+<img width="844" height="1016" alt="winter" src="https://github.com/user-attachments/assets/70afbbb5-acb4-4ca6-9533-7d90ec4cf8e1" />
 
 ### Villager relationships
 
@@ -35,8 +36,6 @@ Open the [village dashboard](http://127.0.0.1:8000) and press **Play**. Use **St
 to advance one tick at a time, or select a villager to see what they’re doing and why.
 
 
-
-<img width="844" height="1016" alt="winter" src="https://github.com/user-attachments/assets/70afbbb5-acb4-4ca6-9533-7d90ec4cf8e1" />
 
 ## Main features
 
