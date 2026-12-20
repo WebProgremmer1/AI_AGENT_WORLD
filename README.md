@@ -1,6 +1,5 @@
 
 
-https://github.com/user-attachments/assets/9fa8c2ce-1463-46e3-9cd6-8c8d9390b3b9
 
 # AI_AGENT_WORLD
 
