@@ -34,6 +34,10 @@ uv run civilization village --village first_contact_frontier
 Open the [village dashboard](http://127.0.0.1:8000) and press **Play**. Use **Step**
 to advance one tick at a time, or select a villager to see what they’re doing and why.
 
+
+
+<img width="844" height="1016" alt="winter" src="https://github.com/user-attachments/assets/70afbbb5-acb4-4ca6-9533-7d90ec4cf8e1" />
+
 ## Main features
 
 ### Build and grow two villages
