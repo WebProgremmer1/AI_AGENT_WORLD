@@ -1,83 +1,90 @@
 # AI_AGENT_WORLD
 
-A virtual town of autonomous AI agents with goals, personalities, memories and resources.
-See `CLAUDE.md` for project rules and `docs/` for requirements, architecture and roadmap.
+AI Agent World is a 3D village simulator. Watch villagers build homes, grow food,
+trade, prepare for winter, and decide how to respond when they meet another
+settlement. Each villager has their own goals, supplies, relationships, and memories.
 
-## Quick start on macOS
+## Quick start
 
-Double-click `Village.command` and open http://127.0.0.1:8000 in a browser.
-The launcher starts the twenty-person village in free scripted mode. Stop the server
-with Control-C in its Terminal window. It uses the local environment when present
-and otherwise installs the locked dependencies with uv.
+On macOS, double-click `Village.command`. It starts the two-village founding scenario
+with 20 villagers in free scripted mode. You can also run it from the terminal:
 
-The launcher accepts the same arguments as the console command. For example, run
-`./Village.command village --village three_citizens` for the original village or
-`./Village.command village-report --days 12` for a comparison.
-
-## Setup
-
-```bash
+```sh
 uv sync
+uv run civilization village --village first_contact_frontier
 ```
 
-## Running
+Open the [village dashboard](http://127.0.0.1:8000) and press **Play**. Use **Step**
+to advance one tick at a time, or select a villager to see what they’re doing and why.
 
-The 2D village runs locally in free scripted mode by default. Open http://127.0.0.1:8000.
+## Main features
 
-```bash
-uv run civilization village                  # five citizens
-uv run civilization village --village three_citizens
-uv run civilization village --village ten_citizens
-uv run civilization village --village twenty_citizens
-uv run civilization village-report --villages three_citizens,default,ten_citizens,twenty_citizens --days 12
-uv run civilization village --policy llm     # citizens decide with Claude (uses the API)
-uv run civilization village --load my-save   # start from a save made in the page
-```
+### Build and grow two villages
 
-Start one server at a time. Choose Play, then select a citizen to inspect decisions and
-memories. In Experiments, save the village and select an event. Compare from save creates
-two scripted branches with the same duration and displays their differences. Load either
-branch to continue it. See [the experiment guide](docs/m4-expansion.md) for rules and replay.
+Riverside and Hill start on empty ground. Villagers have some food and tools but
+**zero wood**. They gather wood from their local forests and spend it to build homes,
+farms, markets, and workshops. Construction takes game time, and **Survey site** lets
+you expand into new land.
 
-Village reports count estimated calls during scripted runs, including daily reflections.
-With `--policy llm` the report uses actual calls and shares one call budget across all rows.
-The village calls a model on decision triggers. A call limit does not guarantee a dollar cost.
+Fields start bare. Farmers sow seeds, the crops visibly grow on the 3D map, and the
+villagers harvest them when they’re ready. Each settlement has its own residents,
+pantry, and forest stock.
 
-The older text-based engine:
+### First contact
 
-```bash
-uv run civilization run --ticks 48 --hide-waits                 # 3 scripted agents
-uv run civilization run --agents 15 --ticks 96 --hide-waits     # 15 scripted agents, weather
-uv run civilization run --mind llm --ticks 6 --show-thoughts    # 3 LLM agents (uses the API)
-uv run civilization run --mind llm --agents 12 --ticks 24 --parallel 6 --db runs.sqlite
-uv run civilization runs --db runs.sqlite
-uv run civilization replay 1 --db runs.sqlite --show-thoughts
-uv run civilization serve --db runs.sqlite                      # API docs at http://127.0.0.1:8000/docs
-```
+A closed mountain pass initially keeps the villages apart. When it opens, villagers
+still have to travel and discover each other. They can greet, observe, leave, threaten,
+or warn their neighbours. Those choices affect trust and tension. The villages can
+trade, stay apart, or enter a dispute. The **First-contact chronicle** records how
+the encounter unfolds.
 
-LLM runs need Anthropic credentials (`ant auth login`, or set `ANTHROPIC_API_KEY` in `.env`).
-In the older text engine every agent makes at least one call per tick, plus a plan and a reflection
-per day. `CIV_MAX_LLM_CALLS` (default 500) is a hard cap per run.
+### Work, trade, and visitors
 
-## Checks
+Villagers work at different jobs, carry their own supplies, share food, give gifts,
+and make promises to deliver goods later. A trade goes through only when both sides
+agree and have the goods. A **wealthy merchant** arrives at a finished market wearing
+gold with animated coins. If there’s no finished market, the merchant waits.
 
-```bash
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-```
+### Weather and disasters
 
-## Troubleshooting
+| Event | What happens |
+| --- | --- |
+| **Rainstorm** | Rain lasts two game days by default and cuts field output to 30%. Repairing the workshop lets villagers use it while the rain continues. |
+| **Lightning** | A strike can start a short-lived fire. Lightning and fire can temporarily injure nearby villagers. |
+| **Drought and winter weather** | Fields can stop producing food, and growing crops can be lost. Villagers can still eat stored food. |
+| **Hurricane** | Strong wind, sideways rain, and flying debris appear on the map. The event clears forest stock and stops farming and forest regrowth until it ends. |
 
-`ModuleNotFoundError: No module named 'civilization'` when running the CLI on macOS:
-something on this Mac (most likely iCloud "Desktop & Documents" syncing) marks files
-inside dot-folders such as `.venv` as hidden, and Python 3.13 skips hidden `.pth`
-files, which is how the editable install finds `src/`. Tests are unaffected
-(`pythonpath = ["src"]` in pyproject). Fixes, from quick to permanent:
+### Clans, rumors, and conflict
 
-```bash
-chflags -R nohidden .venv                                    # quick, may recur
-export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/ai-virtual-civilization"   # venv outside iCloud
-```
+Villagers can ask their clan for food, steal when desperate, report what they saw, or
+change sides. Leaders can investigate accusations and decide how to respond.
+Villagers act on what they witnessed or heard, so a rumor can affect relationships
+even if it’s wrong.
 
-Or move the project to a folder that is not synced (e.g. `~/Projects`).
+Disputes can escalate into demands, votes, and war over resource sites.
+Confrontations can cause injuries and temporarily shift control of a site. Clans
+can also negotiate compensation, a ceasefire, or peace.
+
+### Winter survival and illness
+
+The `first_contact_winter` and `winter` scenarios add seasons, heating, food spoilage,
+rationing, and illness. Villagers can stock firewood, insulate homes, ask neighbours
+for shelter, and preserve food. Illness spreads through contact, and healers can
+provide medicine and care. The **Winter & health** panel shows temperatures,
+household readiness, food reserves, and illness.
+
+### Follow the story or run an experiment
+
+Rotate or zoom the 3D map, follow a villager, inspect their decisions and memories,
+or filter the event feed. Use **Make something happen** to schedule a hurricane,
+merchant arrival, or other event. You can save and reload a village, or compare two
+scripted runs from the same save to see how an event changed the outcome.
+
+## How villagers decide
+
+- **Scripted mode** is free and runs locally. Villagers use game rules and act on
+  their own needs, resources, and information.
+- **Claude mode** uses an Anthropic API key to ask Claude for decisions at
+  meaningful moments. The game checks each action before applying it. Villagers
+  keep working, gathering, and building through routine rules after the API call
+  cap is reached.
