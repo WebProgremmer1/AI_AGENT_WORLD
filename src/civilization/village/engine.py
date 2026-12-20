@@ -465,6 +465,8 @@ class VillageEngine:
 
     def model_calls(self) -> int:
         """Decisions sent to a real policy (e.g. the LLM) rather than routine continuations."""
+        if self.budget is not None:
+            return self.budget.calls
         return sum(getattr(p, "calls", 0) for p in self.policies.values())
 
     def discard_pending(self) -> None:
@@ -488,6 +490,7 @@ class VillageEngine:
         v = self.village
         return {
             "model_calls": self.model_calls(),
+            "model_call_limit": self.budget.max_calls if self.budget else None,
             "tick": v.tick,
             # The newest event this view includes, so the page can match feed events to it.
             "last_event_id": self.events[-1].id if self.events else 0,
@@ -885,9 +888,11 @@ class VillageEngine:
             decision = future.result()
         except Exception as err:  # a failed decision must never corrupt the world
             self._log("decision_failed", c.id, f"{c.name} couldn't decide: {err}", success=False)
+            self._resume_routine(c)
             return
         if not isinstance(decision, Decision):
             self._log("decision_failed", c.id, f"{c.name}'s policy gave no decision.", False)
+            self._resume_routine(c)
             return
         age = self.village.tick - asked_at
         if age > self.village.rules.max_decision_age:
@@ -897,8 +902,14 @@ class VillageEngine:
                 f"{c.name}'s decision took {age} ticks and was out of date, so it was dropped.",
                 success=False,
             )
+            self._resume_routine(c)
             return
         self._apply_decision(c, decision)
+
+    def _resume_routine(self, citizen: Citizen) -> None:
+        fallback = getattr(self.policies[citizen.id], "use_routine", None)
+        if fallback is not None and (decision := fallback(self._observe_for_decision(citizen))):
+            self._apply_decision(citizen, decision)
 
     # --- dilemmas -----------------------------------------------------------------
 

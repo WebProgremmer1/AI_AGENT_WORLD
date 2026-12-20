@@ -613,7 +613,10 @@ function updateHeader(snap) {
   updateActiveEvents(snap);
   $("woodlot").textContent = `${snap.woodlot_stock} wood left in the forest`
     + (snap.open_offers ? ` · ${snap.open_offers} trade ${snap.open_offers === 1 ? "offer" : "offers"} waiting` : "")
-    + (snap.model_calls ? ` · ${snap.model_calls} AI decisions` : "");
+    + (snap.model_call_limit !== null && snap.model_call_limit !== undefined
+      ? ` · ${snap.model_calls}/${snap.model_call_limit} model calls`
+        + (snap.model_calls >= snap.model_call_limit ? " · Budget used, routine actions continue" : "")
+      : snap.model_calls ? ` · ${snap.model_calls} model calls` : "");
   const life = snap.community;
   $("village-life").textContent = [
     `Shared pantry: ${life.pantry} food`, life.sharing_custom ? `${life.contributors} villagers donate to the pantry` : null,

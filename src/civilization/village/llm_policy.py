@@ -4,7 +4,7 @@ One decision is one short conversation:
   turn prompt -> model calls a tool -> parse into a Decision -> return it to the engine.
 If the model calls no tool, it gets one nudge. If the arguments don't parse, it gets the
 error back once to correct them. After that, or when the model is unavailable, declines,
-or the call budget is spent, the citizen waits instead of acting on a made-up decision.
+or the call budget is spent, the factory uses the regular village routine.
 """
 
 from collections import deque
@@ -26,6 +26,7 @@ from civilization.village.actions import Decision, Wait
 from civilization.village.dilemmas import Dilemma, scripted_answer
 from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.observation import Observation
+from civilization.village.policy import Policy
 from civilization.village.prompts import (
     DILEMMA_SYSTEM,
     dilemma_prompt,
@@ -93,9 +94,11 @@ class VillageLLMPolicy:
         budget: CallBudget | None = None,
         max_tokens: int = 2048,
         keep_traces: int = 30,
+        fallback: Policy | None = None,
     ) -> None:
         self.client = client
         self.budget = budget
+        self.fallback = fallback
         self.max_tokens = max_tokens
         self.traces: deque[DecisionTrace] = deque(maxlen=keep_traces)
 
@@ -122,19 +125,19 @@ class VillageLLMPolicy:
         messages: list[Message] = [UserMessage(content=prompt)]
         for _ in range(MAX_ATTEMPTS):
             if self.budget is not None and not self.budget.try_acquire():
-                return self._fallback(trace, "the village's model-call budget is used up")
+                return self._fallback(obs, trace, "the village's model-call budget is used up")
             try:
                 response = self.client.complete(system, messages, action_tools, self.max_tokens)
             except LLMError as err:
                 if err.fatal:
                     raise
-                return self._fallback(trace, "the model was unavailable")
+                return self._fallback(obs, trace, "the model was unavailable")
             trace.calls += 1
             trace.usage = trace.usage + response.usage
             if self.budget is not None:
                 self.budget.record(response.usage)
             if response.stop_reason == "refusal":
-                return self._fallback(trace, "the model declined to answer")
+                return self._fallback(obs, trace, "the model declined to answer")
             calls = [c for c in response.tool_calls if c.name in action_names]
             if not calls:
                 messages += [response.as_message(), UserMessage(content=NO_TOOL_NUDGE)]
@@ -159,7 +162,7 @@ class VillageLLMPolicy:
                 continue
             trace.outcome = f"{decision.action.type}: {decision.summary}"
             return decision
-        return self._fallback(trace, "no valid action after a correction")
+        return self._fallback(obs, trace, "no valid action after a correction")
 
     def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
         """One end-of-day call that proposes up to 3 beliefs citing memory IDs.
@@ -216,7 +219,11 @@ class VillageLLMPolicy:
         reason = " ".join(reason.split())[:MAX_REASON] if isinstance(reason, str) else ""
         return option, reason or "(no reason given)"
 
-    @staticmethod
-    def _fallback(trace: DecisionTrace, reason: str) -> Decision:
+    def _fallback(self, obs: Observation, trace: DecisionTrace, reason: str) -> Decision:
         trace.outcome = f"fallback: {reason}"
+        if self.fallback is not None:
+            decision = self.fallback.decide(obs)
+            return decision.model_copy(
+                update={"summary": f"(Routine) {decision.summary}".strip()[:300]},
+            )
         return Decision(action=Wait(duration=3), summary=f"(no decision: {reason})")

@@ -32,10 +32,17 @@ def build_village(
     settings = load_settings()
     client = AnthropicClient(settings.model, settings.effort, settings.use_fallbacks)
     budget = CallBudget(settings.max_llm_calls)
-    policies = {
-        cid: TriggeredPolicy(VillageLLMPolicy(client, budget), settings.calls_per_citizen_day)
-        for cid in village.citizens
-    }
+
+    def new_policy() -> TriggeredPolicy:
+        routine = RoutinePolicy()
+        return TriggeredPolicy(
+            VillageLLMPolicy(client, budget, fallback=routine),
+            settings.calls_per_citizen_day,
+            fallback=routine,
+            budget=budget,
+        )
+
+    policies = {cid: new_policy() for cid in village.citizens}
     executor = (
         ThreadPoolExecutor(max_workers=len(village.citizens), thread_name_prefix="citizen")
         if background_decisions
@@ -43,7 +50,5 @@ def build_village(
     )
     engine = VillageEngine(village, policies, executor, policy_mode="llm", budget=budget)
     engine.model = settings.model
-    engine.new_policy = lambda: TriggeredPolicy(
-        VillageLLMPolicy(client, budget), settings.calls_per_citizen_day
-    )
+    engine.new_policy = new_policy
     return engine, budget

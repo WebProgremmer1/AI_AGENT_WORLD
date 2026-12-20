@@ -540,3 +540,20 @@ def test_every_tool_schema_is_strict():
         assert schema["additionalProperties"] is False
         assert set(schema["required"]) == set(schema["properties"])
         assert {"current_goal", "decision_summary"} <= set(schema["properties"])
+
+
+def test_founding_continues_after_the_model_call_cap(monkeypatch):
+    from civilization.village.factory import build_village
+
+    client = FakeLLMClient([tool_response("wait", duration=1)])
+    monkeypatch.setenv("CIV_MAX_LLM_CALLS", "1")
+    monkeypatch.setattr("civilization.llm.anthropic_client.AnthropicClient", lambda *_: client)
+    engine, budget = build_village("llm", "first_contact_frontier", background_decisions=False)
+    engine.run(120)
+
+    assert budget.calls == 1
+    assert engine.snapshot()["model_calls"] == 1
+    assert engine.snapshot()["model_call_limit"] == 1
+    event_types = {event.type for event in engine.events}
+    assert {"wood_gathered", "building_completed", "crop_planted"} <= event_types
+    assert any(row["decision"]["summary"].startswith("(Routine)") for row in engine.decisions)

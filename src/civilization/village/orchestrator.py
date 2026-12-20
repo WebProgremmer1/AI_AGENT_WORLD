@@ -7,6 +7,7 @@ was working simply keeps working, without a model call. A per-citizen daily cap 
 cost; once it's used up the citizen continues its routine or waits.
 """
 
+from civilization.llm.budget import CallBudget
 from civilization.village.actions import Decision, Wait, Work
 from civilization.village.memory import BeliefDraft, ReflectionContext
 from civilization.village.observation import Observation
@@ -88,8 +89,16 @@ def triggers(prev: Observation | None, last: Decision | None, obs: Observation) 
 
 
 class TriggeredPolicy:
-    def __init__(self, inner: Policy, max_calls_per_day: int = 20) -> None:
+    def __init__(
+        self,
+        inner: Policy,
+        max_calls_per_day: int = 20,
+        fallback: Policy | None = None,
+        budget: CallBudget | None = None,
+    ) -> None:
         self.inner = inner
+        self.fallback = fallback
+        self.budget = budget
         self.max_calls_per_day = max_calls_per_day
         self.calls = 0
         self.calls_today = 0
@@ -107,7 +116,10 @@ class TriggeredPolicy:
         if not reasons and routine is not None:
             self.routine_decisions += 1
             return routine
-        if self.calls_today >= self.max_calls_per_day:
+        budget_spent = self.budget is not None and self.budget.exhausted
+        if budget_spent or self.calls_today >= self.max_calls_per_day:
+            if decision := self.use_routine(obs):
+                return decision
             fallback = routine or Decision(
                 action=Wait(duration=5), summary="(no decisions left today, so I wait)"
             )
@@ -119,6 +131,17 @@ class TriggeredPolicy:
         self._last = decision
         return decision
 
+    def use_routine(self, obs: Observation) -> Decision | None:
+        if self.fallback is None:
+            return None
+        decision = self._routine(obs) or self.fallback.decide(obs)
+        self.routine_decisions += 1
+        self._last = decision
+        self._prev = obs
+        return decision.model_copy(
+            update={"summary": f"(Routine) {decision.summary}".strip()[:300]},
+        )
+
     def state(self) -> dict:
         return {
             "calls": self.calls,
@@ -127,6 +150,7 @@ class TriggeredPolicy:
             "day": self._day,
             "prev": self._prev.model_dump(mode="json") if self._prev else None,
             "last": self._last.model_dump(mode="json") if self._last else None,
+            **({"fallback": self.fallback.state()} if hasattr(self.fallback, "state") else {}),
         }
 
     def load_state(self, data: dict) -> None:
@@ -137,6 +161,8 @@ class TriggeredPolicy:
         prev, last = data.get("prev"), data.get("last")
         self._prev = Observation.model_validate(prev) if prev else None
         self._last = Decision.model_validate(last) if last else None
+        if "fallback" in data and hasattr(self.fallback, "load_state"):
+            self.fallback.load_state(data["fallback"])
 
     def reflect(self, ctx: ReflectionContext) -> list[BeliefDraft]:
         """End-of-day reflection by the inner policy, if it has one (one model call)."""
