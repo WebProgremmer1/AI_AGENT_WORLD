@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/9fa8c2ce-1463-46e3-9cd6-8c8d9390b3b9
+
 # AI_AGENT_WORLD
 
 AI Agent World is a 3D village simulator. Watch villagers build homes, grow food,
@@ -8,9 +12,7 @@ settlement. Each villager has their own goals, supplies, relationships, and memo
 
 ### Winter
 
-![Riverside and Hill covered in snow](docs/media/winter.png)
-
-[Watch the 35-second gameplay video (MP4)](docs/media/winter-gameplay.mp4?raw=true)
+https://github.com/user-attachments/assets/9fa8c2ce-1463-46e3-9cd6-8c8d9390b3b9
 
 ### Villager relationships
 
